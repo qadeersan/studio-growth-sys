@@ -24,7 +24,6 @@ create table if not exists contact (
   first_name text,
   token text not null unique,               -- for booking, question and unsubscribe links
   paused_until timestamptz,                 -- staff have the conversation until then
-  opt_in_asked_at timestamptz,
   created_at timestamptz not null,
   unique (studio_id, phone),
   unique (studio_id, email),
@@ -150,6 +149,14 @@ create table if not exists recipient (
   stopped text,
   unique (campaign_id, contact_id)
 );
+
+-- What a message is for. Reports and checks read these; dedupe_key only stops a second send.
+alter table message add column if not exists reply_to bigint references message;
+alter table message add column if not exists handoff_id bigint references handoff;
+alter table message add column if not exists lead_card_id bigint references lead_card;
+alter table message add column if not exists campaign_id bigint references campaign;
+create index if not exists message_reply_to on message (reply_to);
+create index if not exists message_campaign on message (campaign_id, contact_id);
 
 do $$ declare t text; begin
   foreach t in array array['contact', 'consent_event', 'activity', 'message', 'handoff', 'lead_card', 'staff_link', 'campaign', 'recipient'] loop

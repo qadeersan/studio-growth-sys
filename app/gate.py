@@ -1,14 +1,13 @@
 """The send gate: the only code that sends a message. Every decision is saved, including the refusals.
 
-submit() checks and saves inside the caller's transaction. deliver() checks again just before sending,
-because someone can text STOP while a message waits.
+submit() checks and saves inside the caller's transaction. deliver() runs the same checks again just before
+sending, because people reply, book or text STOP while a message waits.
 """
 import logging
-import re
 from datetime import datetime, time, timedelta
 
 from . import config, consent, db, providers
-from .settings import Studio, get_studio
+from .settings import GAP, Studio, get_studio
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +23,23 @@ KINDS = {
     "alert": (None, True),            # to Studio staff
     "report": (None, False),          # to the owner, by email
     "operator": (None, False),        # to us, by email
+}
+# kind -> a query that returns the reason it is no longer wanted, if there is one
+UNWANTED = {
+    "ask": "select 'their question is still waiting for a person' why from handoff where contact_id = %(contact_id)s and closed_at is null",
+    "follow_up": """
+        select 'already called or booked' why from lead_card where id = %(lead_card_id)s and (called_at is not null or booked_at is not null)
+        union all select 'already booked' from activity a join lead_card k on k.id = %(lead_card_id)s
+          where a.contact_id = %(contact_id)s and a.type in ('purchase', 'booking') and a.at >= k.created_at - interval '1 day'
+        union all select 'their question is still waiting for a person' from handoff where contact_id = %(contact_id)s and closed_at is null
+        union all select 'they replied' from message where contact_id = %(contact_id)s and direction = 'in'
+          and created_at > (select min(created_at) from message where lead_card_id = %(lead_card_id)s and kind = 'follow_up')""",
+    "offer": """
+        select 'campaign paused' why from campaign where id = %(campaign_id)s and paused_reason is not null
+        union all select 'already back' from activity a join campaign k on k.id = %(campaign_id)s
+          where a.contact_id = %(contact_id)s and a.at > k.approved_at and a.type in ('purchase', 'booking', 'missed_call', 'inquiry')
+        union all select 'they replied' from message m join campaign k on k.id = %(campaign_id)s
+          where m.contact_id = %(contact_id)s and m.direction = 'in' and m.created_at > k.approved_at""",
 }
 PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...", " ": " "})  # one such character more than halves a text's length
 
@@ -49,7 +65,11 @@ def refusal(c, studio: Studio, m: dict) -> tuple[str | None, int | None]:
         event = consent.basis(c, m["contact_id"], m["channel"], need)
         if not event:
             return f"no consent on file for this ({need})", None
-    if re.search(r"\[.*?\]|\{.*?\}", m["body"]):
+    if m["kind"] == "follow_up" and consent.opted_out(c, m["contact_id"], "sms") == "withdrawal":
+        return "opted out", None  # STOP ends the emails about the same inquiry too
+    if m["kind"] in UNWANTED and (unwanted := c.execute(UNWANTED[m["kind"]], m).fetchone()):
+        return unwanted["why"], None
+    if GAP.search(m["body"]):
         return "the draft still has a gap to fill", None
     if not studio.live and not studio.is_staff(m["address"]) and m["kind"] != "operator":
         return "Studio is not live yet", None
@@ -57,12 +77,14 @@ def refusal(c, studio: Studio, m: dict) -> tuple[str | None, int | None]:
 
 
 def submit(c, studio: Studio, kind: str, body: str, key: str, contact: dict | None = None, to: str | None = None,
-           channel: str = "sms", subject: str | None = None, health: bool = False) -> dict:
-    """Returns {"status": queued, blocked or duplicate, "reason": ...}. The same key never sends twice."""
+           channel: str = "sms", subject: str | None = None, health: bool = False, **about: int) -> dict:
+    """Returns {"status": queued, blocked or duplicate, "reason": ...}. The same key never sends twice.
+    `about` says what the message is for: reply_to, handoff_id, lead_card_id or campaign_id."""
     from .jobs import deliver_job, enqueue
     address = to or (contact["phone"] if channel == "sms" else contact["email"])
     m = {"kind": kind, "body": body.translate(PLAIN) if channel == "sms" else body, "channel": channel,
-         "address": address, "contact_id": contact and contact["id"]}
+         "address": address, "contact_id": contact and contact["id"],
+         **dict.fromkeys(("reply_to", "handoff_id", "lead_card_id", "campaign_id")), **about}
     reason, event_id = refusal(c, studio, m) if address else ("no address", None)
     if not reason and kind in ("first_text", "lead") and c.execute(
             "select count(*) n from message where kind in ('first_text', 'lead') and status <> 'blocked' and created_at > %s",
@@ -73,11 +95,12 @@ def submit(c, studio: Studio, kind: str, body: str, key: str, contact: dict | No
     send_after = daytime(studio, kind) if KINDS[kind][1] else db.now()
     row = c.execute("""
         insert into message (studio_id, contact_id, direction, channel, kind, address, subject, body, status, reason,
-                             dedupe_key, consent_event_id, health, send_after, created_at)
-        values (%s, %s, 'out', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                             dedupe_key, consent_event_id, health, send_after, created_at, reply_to, handoff_id, lead_card_id, campaign_id)
+        values (%s, %s, 'out', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         on conflict (studio_id, dedupe_key) do nothing returning id""",
         (studio.id, m["contact_id"], channel, kind, address or "", subject, m["body"], "blocked" if reason else "queued", reason,
-         None if reason else key, event_id, health, send_after, db.now())).fetchone()
+         None if reason else key, event_id, health, send_after, db.now(),
+         m["reply_to"], m["handoff_id"], m["lead_card_id"], m["campaign_id"])).fetchone()
     if not row:
         return {"status": "duplicate", "reason": "already sent"}
     if reason:
@@ -106,11 +129,11 @@ def deliver(studio_id: int, message_id: int):
         if not m:
             return
         reason, _ = refusal(c, studio, m)
-        if m["kind"] == "ask" and c.execute("select 1 from handoff where contact_id = %s and closed_at is null", (m["contact_id"],)).fetchone():
-            reason = "their question is still waiting for a person"
-            c.execute("update contact set opt_in_asked_at = null where id = %s", (m["contact_id"],))
         if reason:
             c.execute("update message set status = 'blocked', reason = %s where id = %s", (reason, message_id))
+            return
+        if KINDS[m["kind"]][1] and (opens := daytime(studio, m["kind"])) > db.now():  # an outage carried it into the night
+            c.execute("update message set send_after = %s where id = %s", (opens, message_id))
             return
         # Saved before the call: a crash from here on leaves 'sending', which is reported and never resent.
         c.execute("update message set status = 'sending', sent_at = %s where id = %s", (db.now(), message_id))

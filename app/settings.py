@@ -23,9 +23,17 @@ def _phone(raw: str) -> str:
     return number
 
 
+GAP = re.compile(r"\[.*?\]|\{.*?\}|\bTODO\b")  # the gate refuses these too
+
+
 def _finished(text: str) -> str:
-    if re.search(r"\[.*?\]|TODO", text):
+    if GAP.search(text):
         raise ValueError(f"still has a gap to fill: {text!r}")
+    return text
+
+
+def _answer(text: str) -> str:
+    _finished(text.replace("{booking_link}", ""))
     return text
 
 
@@ -39,6 +47,7 @@ def _timezone(raw: str) -> str:
 Phone = Annotated[str, AfterValidator(_phone)]
 Address = Annotated[str, Field(pattern=r"^[^@\s\[\]]+@[^@\s\[\]]+\.[a-z]{2,}$")]
 Sentence = Annotated[str, Field(min_length=3, max_length=300), AfterValidator(_finished)]
+Answer = Annotated[str, Field(min_length=3, max_length=300), AfterValidator(_answer)]
 
 
 class Strict(BaseModel):
@@ -47,7 +56,7 @@ class Strict(BaseModel):
 
 class Topic(Strict):
     about: str                                       # tells Claude when the topic applies
-    answers: list[Sentence] = Field(min_length=1)    # the only facts the system may state
+    answers: list[Answer]   = Field(min_length=1)    # the only facts the system may state
 
 
 class Email(Strict):

@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import VoiceResponse
 
-from . import config, consent, conversation, db, gate, leads, providers, winback
+from . import config, consent, conversation, db, gate, handoff, leads, providers, winback
 from .contacts import find_contact, staff_link
 from .settings import Studio, e164, get_studio
 
@@ -212,22 +212,13 @@ def questions(request: Request, token: str):
         card = leads.active(c, contact["id"])
     if not card:
         return page(request, "notice", studio=studio, title="You're all set", text="We have your answers.")
-    asked = {k: (q, choices or [s["label"] for s in leads.call_slots(studio)]) for k, (q, choices) in leads.QUESTIONS.items() if k not in card["answers"]}
-    return page(request, "questions", studio=studio, questions=asked)
+    return page(request, "questions", studio=studio, questions=leads.form_choices(studio, card))
 
 
 @app.post("/q/{token}")
 def questions_submit(request: Request, token: str, form: dict = Depends(twilio_form)):
     studio, contact = person(token)
-    with db.studio_tx(studio.id) as c:
-        c.execute("select 1 from contact where id = %s for no key update", (contact["id"],))
-        while card := leads.active(c, contact["id"]):
-            leads.prompt(c, studio, card)  # refreshes the call times
-            key, _, choices = leads.current(card)
-            if form.get(key) not in choices:
-                break
-            leads.record(c, studio, card, choices.index(form[key]))
-    if card:
+    if not leads.answer_form(studio, contact["id"], form):
         return questions(request, token)  # a call time passed while the page was open
     return page(request, "notice", studio=studio, title="You're all set", text="We will call you at the time you picked.")
 
@@ -245,12 +236,12 @@ def opt_in(request: Request, token: str):
 
 @app.post("/t/{token}")
 def opt_in_submit(request: Request, token: str, phone: str = Form(""), agree: str = Form("")):
-    studio, _ = person(token)
+    studio, member = person(token)
     number = e164(phone)
     if not number or agree != "yes":
         return page(request, "opt_in", 422, studio=studio, wording=opt_in_wording(studio), error="Please enter a Canadian or US mobile number and tick the box.")
     with db.studio_tx(studio.id) as c:
-        contact = find_contact(c, studio, number)
+        contact = find_contact(c, studio, number, member["email"])
         consent.record(c, contact, "sms", "express_written", "marketing", "opt-in page", wording=opt_in_wording(studio))
     return page(request, "notice", studio=studio, title="You're on the list", text="Reply STOP to any text to leave it.")
 
@@ -297,7 +288,7 @@ def check_pin(studio: Studio, pin: str) -> str | None:
 
 
 @app.get("/s/{token}")
-def staff(request: Request, token: str, error: str | None = None, done: str | None = None, skipped: list | None = None):
+def staff(request: Request, token: str, error: str | None = None, done: str | None = None, skipped: list | None = None, draft: str = ""):
     with db.system_tx() as c:
         link = c.execute("select * from staff_link where token = %s", (token,)).fetchone()
     if not link:
@@ -311,10 +302,7 @@ def staff(request: Request, token: str, error: str | None = None, done: str | No
     with db.studio_tx(studio.id) as c:
         ref = link["ref_id"]
         if link["kind"] == "handoff":
-            data["handoff"] = c.execute("select * from handoff where id = %s", (ref,)).fetchone()
-            data["contact"] = c.execute("select * from contact where id = %s", (data["handoff"]["contact_id"],)).fetchone()
-            data["paused"] = data["contact"]["paused_until"] and data["contact"]["paused_until"] > db.now()
-            data["thread"] = c.execute("select * from (select * from message where contact_id = %s and status <> 'blocked' order by id desc limit 20) m order by id", (data["contact"]["id"],)).fetchall()
+            data = handoff.view(c, ref) | {"draft": draft}
         elif link["kind"] == "card":
             data["card"] = c.execute("select * from lead_card where id = %s", (ref,)).fetchone()
             data["contact"] = c.execute("select * from contact where id = %s", (data["card"]["contact_id"],)).fetchone()
@@ -327,7 +315,7 @@ def staff(request: Request, token: str, error: str | None = None, done: str | No
 
 
 @app.post("/s/{token}")
-def staff_act(request: Request, token: str, action: str = Form(...), pin: str = Form(""), text: str = Form(""), file: UploadFile | None = File(None)):
+def staff_act(request: Request, token: str, action: str = Form(...), pin: str = Form(""), text: str = Form(""), seen: int = Form(0), file: UploadFile | None = File(None)):
     with db.system_tx() as c:
         link = c.execute("select * from staff_link where token = %s", (token,)).fetchone()
     if not link:
@@ -348,18 +336,14 @@ def staff_act(request: Request, token: str, action: str = Form(...), pin: str = 
         return staff(request, token)
     error = done = skipped = None
     if (link["kind"], action) in (("handoff", "reply"), ("handoff", "phoned")):
-        error = conversation.answer_handoff(studio, ref, text if action == "reply" else None)
-        done = None if error else "Sent. Automatic replies to them are off until tomorrow." if action == "reply" else "Marked as dealt with."
-        if error:
-            response = staff(request, token, error=error)
-            return response
+        if error := handoff.answer(studio, ref, text if action == "reply" else None, seen):
+            return staff(request, token, error=error, draft=text)
+        done = "Sent. Automatic replies to them are off until tomorrow." if action == "reply" else "Marked as dealt with."
     elif (link["kind"], action) == ("handoff", "resume"):
-        with db.studio_tx(studio.id) as c:
-            c.execute("update contact set paused_until = null where id = (select contact_id from handoff where id = %s)", (ref,))
+        handoff.resume(studio, ref)
         done = "Automatic replies are back on."
     elif link["kind"] == "card" and action in ("called", "booked"):
-        with db.studio_tx(studio.id) as c:
-            c.execute(f"update lead_card set {action}_at = coalesce({action}_at, %s), follow_up_at = null where id = %s", (db.now(), ref))
+        leads.mark(studio, ref, action)
         done = "Saved. No more follow-ups will be sent."
     elif (link["kind"], action) == ("campaign", "approve"):
         winback.approve(studio, ref)

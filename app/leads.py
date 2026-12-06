@@ -43,16 +43,22 @@ def start(studio: Studio, name: str, phone: str, email: str, text_ok: bool, sour
         result = {"status": "blocked", "reason": "no text consent"}
         if text_ok and number:
             result = gate.submit(c, studio, "lead", f"{hi} It's {studio.cfg.name}, thanks for getting in touch. You can book any time: {booking_link(contact)}\n"
-                                 f"{prompt(c, studio, card)}\nReply STOP to unsubscribe. Details: {config.PUBLIC_URL}/i/{studio.cfg.slug}", f"lead:{card['id']}", contact)
+                                 f"{prompt(c, studio, card)}\nReply STOP to unsubscribe. Details: {config.PUBLIC_URL}/i/{studio.cfg.slug}", f"lead:{card['id']}", contact, lead_card_id=card["id"])
         if result["status"] != "queued" and result["reason"] != "hourly cap" and contact["email"]:
-            result = gate.submit(c, studio, "lead", f"{hi}\n\nThanks for getting in touch with {studio.cfg.name}.\n\nBook any time: {booking_link(contact)}\n\n"
-                                 f"Or answer four quick questions and pick a time for us to call you: {config.PUBLIC_URL}/q/{contact['token']}",
-                                 f"lead:{card['id']}", contact, channel="email", subject=f"Thanks for contacting {studio.cfg.name}")
+            result = first_email(c, studio, card, contact)
         if result["reason"] == "hourly cap":  # a flood must not become a flood of texts to the owner
             c.execute("update lead_card set sent_at = %s, follow_up_at = null where id = %s", (db.now(), card["id"]))
         elif result["status"] != "queued":  # no way to write to them, so the owner phones
             send_card(c, studio, card)
     return None
+
+
+def first_email(c, studio: Studio, card: dict, contact: dict) -> dict:
+    """The first reply for a Lead we cannot text."""
+    hi = f"Hi {contact['first_name']}!" if contact["first_name"] else "Hi!"
+    return gate.submit(c, studio, "lead", f"{hi}\n\nThanks for getting in touch with {studio.cfg.name}.\n\nBook any time: {booking_link(contact)}\n\n"
+                       f"Or answer four quick questions and pick a time for us to call you: {config.PUBLIC_URL}/q/{contact['token']}",
+                       f"lead:{card['id']}:email", contact, channel="email", subject=f"Thanks for contacting {studio.cfg.name}", lead_card_id=card["id"])
 
 
 def active(c, contact_id: int) -> dict | None:
@@ -116,6 +122,32 @@ def record(c, studio: Studio, card: dict, choice: int):
         send_card(c, studio, card)
 
 
+def form_choices(studio: Studio, card: dict) -> dict:
+    """Unanswered questions for the web page, as (value, label). A call time's value is the moment itself: "tomorrow" changes at midnight."""
+    return {key: (question, [(s["at"], s["label"]) for s in call_slots(studio)] if key == "call" else [(label, label) for label in choices])
+            for key, (question, choices) in QUESTIONS.items() if key not in card["answers"]}
+
+
+def answer_form(studio: Studio, contact_id: int, form: dict) -> bool:
+    """Saves the web page's answers. False when one is missing or its call time has passed."""
+    with db.studio_tx(studio.id) as c:
+        c.execute("select 1 from contact where id = %s for no key update", (contact_id,))
+        while card := active(c, contact_id):
+            key, (_, choices) = next(iter(form_choices(studio, card).items()))
+            values = [value for value, _ in choices]
+            if form.get(key) not in values:
+                return False
+            card["slots"] = call_slots(studio)
+            record(c, studio, card, values.index(form[key]))
+    return True
+
+
+def mark(studio: Studio, card_id: int, done: str):
+    """`done` is called or booked."""
+    with db.studio_tx(studio.id) as c:
+        c.execute(f"update lead_card set {done}_at = coalesce({done}_at, %s), follow_up_at = null where id = %s", (db.now(), card_id))
+
+
 def send_card(c, studio: Studio, card: dict):
     contact = c.execute("select * from contact where id = %s", (card["contact_id"],)).fetchone()
     gate.alert_staff(c, studio, f"{summary(studio, card, contact)} {staff_link(c, studio, 'card', card['id'], days=14)}", f"card:{card['id']}:{len(card['answers'])}")
@@ -135,6 +167,13 @@ def sweep(c, studio: Studio):
     for card in c.execute("select * from lead_card where sent_at is null and last_activity_at < %s", (now - timedelta(minutes=10),)).fetchall():
         send_card(c, studio, card)  # they went quiet: the owner gets what we have
 
+    for card in c.execute("""select * from lead_card k where created_at > %s
+                             and exists (select 1 from message where lead_card_id = k.id and kind = 'lead' and channel = 'sms' and status = 'failed')
+                             and not exists (select 1 from message where lead_card_id = k.id and kind = 'lead' and channel = 'email')""", (now - timedelta(days=1),)).fetchall():
+        contact = c.execute("select * from contact where id = %s", (card["contact_id"],)).fetchone()
+        if contact["email"]:  # the text did not arrive, for example at a landline
+            first_email(c, studio, card, contact)
+
     for card in c.execute("""select * from lead_card where call_slot <= %s and called_at is null and booked_at is null and reminders < 3
                              and coalesce(reminded_at, 'epoch') < %s""", (now, now - timedelta(hours=1))).fetchall():
         contact = c.execute("select * from contact where id = %s", (card["contact_id"],)).fetchone()
@@ -146,21 +185,14 @@ def sweep(c, studio: Studio):
 
 
 def follow_up(c, studio: Studio, card: dict):
-    """Four touches over seven days. Stops on a reply, a call, a booking or an opt-out."""
+    """Four touches over seven days. The gate stops them on a reply, a call, a booking or an opt-out."""
     contact = c.execute("select * from contact where id = %s", (card["contact_id"],)).fetchone()
-    n = card["follow_ups"]
-    done = card["called_at"] or card["booked_at"] or c.execute("""
-        select 1 from activity where contact_id = %(id)s and type in ('purchase', 'booking') and at >= %(since)s::timestamptz - interval '1 day'
-        union all select 1 from handoff where contact_id = %(id)s and closed_at is null
-        union all select 1 from message where contact_id = %(id)s and direction = 'in'
-          and created_at > (select min(created_at) from message where contact_id = %(id)s and kind = 'follow_up' and created_at > %(since)s)""",
-        {"id": contact["id"], "since": card["created_at"]}).fetchone() or consent.opted_out(c, contact["id"], "sms")
-    sent = False
+    n, sent = card["follow_ups"], False
     for channel in ("sms", "email") if n % 2 == 0 else ("email", "sms"):
-        if done or sent or not contact["phone" if channel == "sms" else "email"] or not consent.basis(c, contact["id"], channel, "follow_up"):
-            continue
-        body = f"{studio.cfg.name}: {studio.cfg.follow_ups[n]} {booking_link(contact)}" + (" Reply STOP to unsubscribe." if channel == "sms" else "")
-        sent = gate.submit(c, studio, "follow_up", body, f"follow:{card['id']}:{n}", contact, channel=channel, subject=f"Your question to {studio.cfg.name}")["status"] == "queued"
+        if not sent and consent.basis(c, contact["id"], channel, "follow_up"):
+            body = f"{studio.cfg.name}: {studio.cfg.follow_ups[n]} {booking_link(contact)}" + (" Reply STOP to unsubscribe." if channel == "sms" else "")
+            sent = gate.submit(c, studio, "follow_up", body, f"follow:{card['id']}:{n}", contact, channel=channel,
+                               subject=f"Your question to {studio.cfg.name}", lead_card_id=card["id"])["status"] == "queued"
     more = sent and n + 1 < len(FOLLOW_UP_DAYS)
     # After an outage, the rest stay at least a day apart instead of arriving together.
     next_at = max(card["created_at"] + timedelta(days=FOLLOW_UP_DAYS[n + 1]), db.now() + timedelta(days=1)) if more else None

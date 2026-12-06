@@ -10,7 +10,7 @@ from datetime import timedelta
 
 import procrastinate
 
-from . import config, conversation, db, gate, leads, report, winback
+from . import config, conversation, db, gate, handoff, leads, report, winback
 from .settings import get_studio
 
 log = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ def tick():
         ids = [r["id"] for r in c.execute("select id from studio order by id")]
     healthy = True
     for studio_id in ids:
-        for sweep in (messages, conversation.sweep, leads.sweep, winback.sweep, report.sweep):
+        for sweep in (messages, conversation.sweep, handoff.sweep, leads.sweep, winback.sweep, report.sweep):
             try:
                 studio = get_studio(id=studio_id)
                 with db.studio_tx(studio_id) as c:

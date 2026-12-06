@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import RedirectResponse
 
-from . import config, conversation, db, gate, jobs, leads, replies
+from . import config, conversation, db, gate, handoff, jobs, leads, replies
 from .settings import e164, get_studio
 
 router = APIRouter()
@@ -81,7 +81,8 @@ def do(action: str = Body(), slug: str = Body(), phone: str = Body(), text: str 
     elif action == "staff":
         with db.studio_tx(studio.id) as c:
             h = c.execute("select h.id from handoff h join contact t on t.id = h.contact_id where t.phone = %s and closed_at is null", (phone,)).fetchone()
-        return {"error": conversation.answer_handoff(studio, h["id"], text) if h else "Nothing is waiting for you."}
+            seen = h and handoff.view(c, h["id"])["seen"]
+        return {"error": handoff.answer(studio, h["id"], text, seen) if h else "Nothing is waiting for you."}
     elif action == "claude":
         replies.claude_down = not replies.claude_down
     elif action in ("night", "morning", "wait"):
@@ -108,13 +109,13 @@ def state(slug: str, phone: str):
                                 where direction = 'out' and (m.contact_id = %s or (m.kind = 'alert' and m.address = %s and m.body like %s)) order by m.id desc limit 12""",
                              (contact["id"], studio.cfg.alert_phones[0], f"%{phone}%")).fetchall()
         ledger = c.execute("select id, kind, purpose, occurred_at from consent_event where contact_id = %s order by id desc limit 6", (contact["id"],)).fetchall()
-        handoff = c.execute("select reason from handoff where contact_id = %s and closed_at is null", (contact["id"],)).fetchone()
+        waiting = c.execute("select reason from handoff where contact_id = %s and closed_at is null", (contact["id"],)).fetchone()
         card = c.execute("select answers, health_flag from lead_card where contact_id = %s order by id desc limit 1", (contact["id"],)).fetchone()
     for row in gate_log:
         row["until"] = f"{leads.clock(studio.local(row.pop('send_after')))}"
     for row in ledger:
         row["at"] = f"{leads.clock(studio.local(row.pop('occurred_at')))}"
     return {"now": f"{studio.local():%A} {leads.clock(studio.local())}", "thread": mine, "alerts": alerts[::-1], "gate": gate_log, "ledger": ledger,
-            "handoff": handoff and handoff["reason"], "card": card, "paused": bool(contact["paused_until"] and contact["paused_until"] > db.now()),
+            "handoff": waiting and waiting["reason"], "card": card, "paused": bool(contact["paused_until"] and contact["paused_until"] > db.now()),
             "claude": "down" if replies.claude_down else config.SORTING_MODEL if config.ANTHROPIC_API_KEY else "keyword stand-in (no API key)",
             "topics": list(studio.cfg.safe_topics)}

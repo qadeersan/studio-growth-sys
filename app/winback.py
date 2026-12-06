@@ -99,7 +99,7 @@ def draft(studio: Studio) -> dict:
             and not exists (select 1 from recipient r join campaign k on k.id = r.campaign_id where r.contact_id = t.id and k.created_at > %s)""",
             (db.now() - timedelta(days=45), db.now() - timedelta(days=60))).fetchall()
         allowed = [(p["id"], b["kind"]) for p in people
-                   if not consent.opted_out(c, p["id"], "email") and (b := consent.basis(c, p["id"], "email", "marketing"))]
+                   if (b := consent.basis(c, p["id"], "email", "marketing"))]
         if not allowed:
             return {"looked_at": len(people), "allowed": 0, "held_back": 0}
         held = set(random.sample(range(len(allowed)), int(len(allowed) * HOLD_BACK_SHARE))) if len(allowed) >= HOLD_BACK_FROM else set()
@@ -120,10 +120,12 @@ def approve(studio: Studio, campaign_id: int):
 
 def sweep(c, studio: Studio):
     """Sends a small batch, unless the campaign is bouncing or drawing complaints."""
+    if gate.daytime(studio, "offer") > db.now():
+        return  # a batch queued every hour overnight would all leave together in the morning
     for k in c.execute("select * from campaign where approved_at is not null and paused_reason is null and exists (select 1 from recipient r where r.campaign_id = campaign.id and next_at <= %s)", (db.now(),)).fetchall():
         offers = c.execute("""select count(*) filter (where status in ('sent', 'delivered', 'failed')) sent, count(*) filter (where status = 'failed') bounced,
-                              count(*) filter (where created_at > %s) this_hour from message where kind = 'offer' and dedupe_key like %s""",
-                           (db.now() - timedelta(hours=1), f"offer:{k['id']}:%")).fetchone()
+                              count(*) filter (where status = 'queued' or sent_at > %s) this_hour from message where campaign_id = %s""",
+                           (db.now() - timedelta(hours=1), k["id"])).fetchone()
         complaints = c.execute("select count(*) n from consent_event e join recipient r using (contact_id) where r.campaign_id = %s and e.kind = 'complaint' and e.recorded_at > %s",
                                (k["id"], k["approved_at"])).fetchone()["n"]
         if complaints or offers["bounced"] > max(1, offers["sent"] * 0.04):
@@ -137,16 +139,12 @@ def sweep(c, studio: Studio):
 
 def send_next(c, studio: Studio, campaign: dict, r: dict):
     contact = c.execute("select * from contact where id = %s", (r["contact_id"],)).fetchone()
-    back = c.execute("""select type from activity where contact_id = %(id)s and at > %(since)s and type in ('purchase', 'booking', 'missed_call', 'inquiry')
-                        union all select 'replied' from message where contact_id = %(id)s and direction = 'in' and created_at > %(since)s limit 1""",
-                     {"id": contact["id"], "since": campaign["approved_at"]}).fetchone()
     email = campaign["emails"][r["step"]]
-    stopped = back["type"] if back else None
-    if not stopped:
-        body = (f"Hi {contact['first_name'] or 'there'},\n\n{email['body'].strip()}\n\nBook: {booking_link(contact)}\n"
-                f"Prefer texts? Opt in here: {config.PUBLIC_URL}/t/{contact['token']}")
-        result = gate.submit(c, studio, "offer", body, f"offer:{campaign['id']}:{r['id']}:{r['step']}", contact, channel="email", subject=email["subject"])
-        stopped = result["reason"] if result["status"] == "blocked" else None
+    body = (f"Hi {contact['first_name'] or 'there'},\n\n{email['body'].strip()}\n\nBook: {booking_link(contact)}\n"
+            f"Prefer texts? Opt in here: {config.PUBLIC_URL}/t/{contact['token']}")
+    result = gate.submit(c, studio, "offer", body, f"offer:{campaign['id']}:{r['id']}:{r['step']}", contact, channel="email",
+                         subject=email["subject"], campaign_id=campaign["id"])
+    stopped = result["reason"] if result["status"] == "blocked" else None
     step = r["step"] + 1
     next_at = None
     if not stopped and step < len(campaign["emails"]):

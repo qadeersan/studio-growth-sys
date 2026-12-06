@@ -36,7 +36,9 @@ def opted_out(c, contact_id: int, channel: str) -> str | None:
 
 
 def basis(c, contact_id: int, channel: str, need: str) -> dict | None:
-    """The newest event that allows this message, or None."""
+    """The newest event that allows this message, or None. An opt-out beats every event."""
+    if opted_out(c, contact_id, channel):
+        return None
     windows = WINDOWS[channel, need]
     return c.execute("""
         select e.id, e.kind from consent_event e

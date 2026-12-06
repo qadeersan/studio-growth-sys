@@ -10,11 +10,20 @@ import psycopg
 import pytest
 import yaml
 from conftest import World
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from requests.exceptions import ConnectTimeout, ReadTimeout
+from twilio.base.exceptions import TwilioRestException
 from twilio.request_validator import RequestValidator
 
-from app import config, consent, conversation, db, gate, leads, providers, replies, report, settings, studio as cli, web, winback
+from app import config, consent, conversation, db, gate, handoff, leads, providers, replies, report, settings, studio as cli, web, winback
+
+
+def answer(world, handoff_id, text):
+    with db.studio_tx(world.studio.id) as c:
+        seen = handoff.view(c, handoff_id)["seen"]
+    return handoff.answer(world.studio, handoff_id, text, seen)
 
 
 # ---- Missed calls ----
@@ -130,9 +139,9 @@ def test_staff_reply_pauses_automation_until_next_morning_and_removes_health_det
     world.call()
     world.text("I hurt my back. Can I still join?")
     [h] = world.open_handoffs()
-    assert "gap" in conversation.answer_handoff(world.studio, h["id"], "Come at [time]")
-    assert conversation.answer_handoff(world.studio, h["id"], "Yes, come 10 minutes early.") is None
-    assert conversation.answer_handoff(world.studio, h["id"], "Me too") == "Someone already answered this."
+    assert "gap" in answer(world, h["id"], "Come at [time]")
+    assert answer(world, h["id"], "Yes, come 10 minutes early.") is None
+    assert answer(world, h["id"], "Me too") == "Someone already answered this."
     world.work()
     assert world.sent("staff") == ["Yes, come 10 minutes early."]
     assert not world.sql("select 1 from message where body like '%my back%'")
@@ -230,7 +239,7 @@ def test_stop_blocks_everyone_including_staff_and_waiting_messages(world):
     assert not world.sent("ask")
     world.text("Actually, do you have kids classes?")
     [h] = world.open_handoffs()
-    assert "phone them" in conversation.answer_handoff(world.studio, h["id"], "Hi!")
+    assert "phone them" in answer(world, h["id"], "Hi!")
     assert not world.call()
     assert "Please phone them back" in world.alerts()[-1]
 
@@ -486,7 +495,8 @@ def test_database_keeps_studios_apart_and_consent_append_only(world):
 
 
 @pytest.mark.parametrize("change, message", [({"province": "QC"}, "province"), ({"tiemzone": "x"}, "tiemzone"), ({"alert_phones": ["416-555-0100"]}, "alert_phones"),
-                                             ({"mailing_address": "[Street]"}, "gap"), ({"public_phone": "911"}, "phone number"), ({"timezone": "Toronto"}, "timezone")])
+                                             ({"mailing_address": "[Street]"}, "gap"), ({"public_phone": "911"}, "phone number"), ({"timezone": "Toronto"}, "timezone"),
+                                             ({"follow_ups": ["Book {booking_link}"] * 4}, "gap"), ({"safe_topics": {"hours": {"about": "x", "answers": ["See {booking-link}"]}}}, "gap")])
 def test_settings_mistakes_are_caught_before_anything_is_saved(change, message):
     with open("studios/example-pilates.yaml") as f:
         good = yaml.load(f, yaml.BaseLoader)
@@ -517,6 +527,28 @@ def test_provision_run_twice_buys_one_number(clean, monkeypatch):
     assert (saved.twilio_sid, saved.phone_number, saved.ses_tenant) == ("ACnew", "+18885550300", "studio-example-pilates")
     cli.provision(saved)
     assert twilio.incoming_phone_numbers.create.call_count == 1 and twilio.api.accounts.create.call_count == 1
+
+
+def test_providers_errors_decide_what_is_safe_to_resend(world, monkeypatch):
+    def outcome(send, error):
+        client = MagicMock()
+        client.messages.create.side_effect = client.send_email.side_effect = error
+        monkeypatch.setattr(providers, "twilio", lambda *a: client)
+        monkeypatch.setattr(providers, "ses", lambda: client)
+        with pytest.raises(Exception) as e:
+            send()
+        return e.value if isinstance(e.value, (providers.Rejected, providers.TryLater)) else "unknown"
+    monkeypatch.setattr(config, "DEMO", False)
+    text = lambda: providers.send_text(world.studio, world.me, "hi")
+    email = lambda: providers.send_email(world.studio, "a@example.com", "s", "b", None)
+    amazon = lambda status, code: ClientError({"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}}, "SendEmail")
+    assert outcome(text, TwilioRestException(400, "", code=21610)).code == 21610
+    assert isinstance(outcome(text, TwilioRestException(429, "", code=20429)), providers.TryLater)
+    assert isinstance(outcome(text, ConnectTimeout()), providers.TryLater)
+    assert outcome(text, TwilioRestException(503, "")) == outcome(text, ReadTimeout()) == "unknown"
+    assert isinstance(outcome(email, amazon(400, "MessageRejected")), providers.Rejected)
+    assert isinstance(outcome(email, amazon(429, "TooManyRequestsException")), providers.TryLater)
+    assert outcome(email, amazon(500, "InternalFailure")) == "unknown"
 
 
 # ---- Web ----
@@ -550,7 +582,7 @@ def test_staff_page_needs_the_pin_and_locks_after_five_guesses(world, http):
     pin = cli.new_pin("example-pilates")  # also unlocks
     assert http.post(url, data={"action": "pin", "pin": pin}).status_code == 303
     assert "speak to the owner" in http.get(url).text
-    assert "Sent." in http.post(url, data={"action": "reply", "text": "Hi, it's Jo."}).text
+    assert "Sent." in http.post(url, data={"action": "reply", "text": "Hi, it's Jo.", "seen": 10**6}).text
     cli.new_pin("example-pilates")
     assert "Studio PIN" in http.get(url).text
     world.later(days=4)
@@ -565,7 +597,7 @@ def test_lead_form_questions_and_unsubscribe_pages(world, http):
     assert http.post("/l/example-pilates", data={"name": "Maya", "email": "Maya@example.com", "phone": world.me}).status_code == 200
     token = world.sql("select token from contact")[0]["token"]
     assert "Have you done Pilates before?" in http.get(f"/q/{token}").text
-    r = http.post(f"/q/{token}", data={"experience": "Regular", "goal": "Strength", "times": "Evenings", "call": "today 5:30pm"})
+    r = http.post(f"/q/{token}", data={"experience": "Regular", "goal": "Strength", "times": "Evenings", "call": "2027-01-12T17:30:00-05:00"})
     assert "all set" in r.text
     world.work()
     assert "Regular, Strength, Evenings. Call today at 5:30pm" in world.alerts()[0]

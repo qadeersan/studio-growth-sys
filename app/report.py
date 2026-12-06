@@ -23,7 +23,7 @@ def numbers(c, studio: Studio, since: datetime, until: datetime) -> dict:
                 from (select *, status in ('sent', 'delivered') and sent_at <= created_at + interval '60 seconds' ok from message
                       where direction = 'out' and status <> 'blocked' and created_at >= %(since)s and created_at < %(until)s) m""")
     n |= one("""select count(*) answers, count(*) filter (where o.status in ('sent', 'delivered') and o.sent_at <= i.created_at + interval '60 seconds') answers_ok
-                from message o join message i on o.dedupe_key = 're:' || i.id where i.created_at >= %(since)s and i.created_at < %(until)s""")
+                from message o join message i on i.id = o.reply_to where i.created_at >= %(since)s and i.created_at < %(until)s""")
     n |= one("""select count(*) handoffs, count(*) filter (where closed_at <= alert_at + interval '1 hour') handoffs_ok
                 from handoff where opened_at >= %(since)s and opened_at < %(until)s""")
     # Counted from the start of the day they called, because many exports have dates without times.
@@ -35,11 +35,14 @@ def numbers(c, studio: Studio, since: datetime, until: datetime) -> dict:
                 from touched t join activity a on a.contact_id = t.contact_id and a.source = 'export' and a.type in ('booking', 'purchase')
                   and a.at >= t.at and a.at < t.at + %(match)s
                 where not exists (select 1 from activity old where old.contact_id = t.contact_id and old.type = 'purchase' and old.at < t.at)""")
-    n |= one("""select count(*) filter (where not r.held_back and r.step > 0) emailed, count(*) filter (where not r.held_back and r.step > 0 and bought) emailed_bought,
-                       count(*) filter (where r.held_back) held_back, count(*) filter (where r.held_back and bought) held_back_bought
+    # The comparison counts everyone chosen, emailed or not, because the held-back group was not filtered either.
+    n |= one("""select count(e.first) emailed, count(*) filter (where b.bought_at >= e.first) emailed_bought,
+                       count(*) filter (where not r.held_back) chosen, count(b.bought_at) filter (where not r.held_back) chosen_bought,
+                       count(*) filter (where r.held_back) held_back, count(b.bought_at) filter (where r.held_back) held_back_bought
                 from campaign k join recipient r on r.campaign_id = k.id
-                cross join lateral (select exists (select 1 from activity a where a.contact_id = r.contact_id and a.type = 'purchase'
-                                                   and a.at >= k.approved_at and a.at < k.approved_at + %(match)s) bought) b
+                cross join lateral (select min(sent_at) first from message where campaign_id = k.id and contact_id = r.contact_id and status in ('sent', 'delivered')) e
+                cross join lateral (select max(at) bought_at from activity a where a.contact_id = r.contact_id and a.type = 'purchase'
+                                    and a.at >= k.approved_at and a.at < k.approved_at + %(match)s) b
                 where k.approved_at >= %(since)s and k.approved_at < %(until)s""")
     return n | one("select max(recorded_at) last_export from activity where source = 'export'")
 
@@ -61,7 +64,7 @@ def text(studio: Studio, since: datetime, until: datetime) -> str:
     ]
     if n["emailed"]:
         lines += ["WIN-BACK", f"Bought within {MATCH_DAYS} days: {n['emailed_bought']} of {n['emailed']} emailed" +
-                  (f", against {n['held_back_bought']} of {n['held_back']} held back for comparison" if n["held_back"] else ""), ""]
+                  (f"\nWhole list: {n['chosen_bought']} of {n['chosen']}, against {n['held_back_bought']} of {n['held_back']} held back for comparison" if n["held_back"] else ""), ""]
     return "\n".join(lines + [
         "QUALITY CHECKS",
         f"1. Missed calls texted within 60 seconds (goal 95%): {share(n['first_texts_ok'], n['first_texts'])}",
@@ -89,7 +92,8 @@ def sweep(c, studio: Studio):
             gate.submit(c, studio, "report", text(studio, since, until), key, to=studio.cfg.owner_email, channel="email", subject=f"{name} at {studio.cfg.name}")
     if t.weekday() == 6 and todo(f"operator:digest:{t:%G-W%V}"):
         digest(c, studio, f"digest:{t:%G-W%V}")
-    if c.execute("select coalesce((select max(created_at) from message where dedupe_key like 'export:%%'), (select min(created_at) from contact)) < %s due",
+    if c.execute("""select coalesce(greatest((select max(created_at) from message where dedupe_key like 'export:%%'), (select max(recorded_at) from activity where source = 'export')),
+                                    (select min(created_at) from contact)) < %s due""",
                  (db.now() - timedelta(days=14),)).fetchone()["due"]:
         gate.alert_staff(c, studio, f"please upload your latest bookings and sales export so we can count results: {staff_link(c, studio, 'upload', days=14)}", f"export:{t:%Y%m%d}")
 
@@ -97,10 +101,10 @@ def sweep(c, studio: Studio):
 def digest(c, studio: Studio, key: str):
     """Up to 50 automatic replies and every Hand-off, for a five-minute check. Health messages are left out."""
     since = db.now() - timedelta(days=7)
-    replies = c.execute("""select i.body asked, o.body answered from message o join message i on o.dedupe_key = 're:' || i.id
+    replies = c.execute("""select i.body asked, o.body answered from message o join message i on i.id = o.reply_to
                            where o.created_at > %s and i.health is false order by random() limit 50""", (since,)).fetchall()
     handoffs = c.execute("""select h.reason, (select body from message where contact_id = h.contact_id and direction = 'in' and health is false and created_at <= h.opened_at order by id desc limit 1) asked,
-                                   (select body from message where dedupe_key = 'staff:' || h.id and health is false) answered
+                                   (select body from message where handoff_id = h.id and kind = 'staff' and health is false limit 1) answered
                             from handoff h where opened_at > %s order by id""", (since,)).fetchall()
     quote = lambda rows: "\n\n".join(f"Q: {r['asked'] or '(not shown)'}\nA: {r['answered'] or '(not shown)'}" for r in rows) or "None"
     # People's own words can contain brackets, which the gate would read as an unfinished draft.

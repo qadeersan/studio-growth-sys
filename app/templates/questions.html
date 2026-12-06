@@ -3,7 +3,7 @@
 <form method="post">
 {% for key, (question, choices) in questions.items() %}
 <label for="{{ key }}">{{ question }}</label>
-<select id="{{ key }}" name="{{ key }}" required><option value="">Choose one</option>{% for c in choices %}<option>{{ c }}</option>{% endfor %}</select>
+<select id="{{ key }}" name="{{ key }}" required><option value="">Choose one</option>{% for value, label in choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
 {% endfor %}
 <button>Send</button>
 </form>

@@ -12,7 +12,7 @@
 <p class="note">{{ handoff.reason|capitalize }}{% if contact.phone %} · <a href="tel:{{ contact.phone }}">Call {{ contact.phone }}</a>{% endif %}</p>
 {% for m in thread %}<p class="msg {{ m.direction }}">{{ m.body }}{% if m.status in ("failed", "unknown") %} (may not have arrived){% endif %}</p>{% endfor %}
 {% if not handoff.closed_at %}
-<form method="post"><label for="text">Your reply, sent as a text</label><textarea id="text" name="text" rows="4" maxlength="600"></textarea>
+<form method="post"><input type="hidden" name="seen" value="{{ seen }}"><label for="text">Your reply, sent as a text</label><textarea id="text" name="text" rows="4" maxlength="600">{{ draft }}</textarea>
 <button name="action" value="reply">Send</button><button class="quiet" name="action" value="phoned">I phoned them</button></form>
 {% elif paused %}
 <p>Automatic replies to them are off until tomorrow morning.</p>

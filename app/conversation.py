@@ -1,16 +1,15 @@
-"""Missed calls, incoming texts and Hand-offs. The rules the operator agreed after the clickable prototype."""
+"""Missed calls and incoming texts. The rules the operator agreed after the clickable prototype."""
 import re
 from datetime import timedelta
 
-from . import config, consent, db, gate, leads, replies
-from .contacts import booking_link, find_contact, staff_link
+from . import config, consent, db, gate, handoff, leads, replies
+from .contacts import booking_link, find_contact
 from .settings import Studio, e164, get_studio
 
 STOP = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
 START = {"START", "UNSTOP"}
 REACTION = re.compile(r"(Liked|Loved|Disliked|Laughed at|Emphasized|Questioned|Reacted .{1,12} to) [“\"]")  # an iPhone reaction quoting our own text
 MAX_AUTO_REPLIES = 12  # an hour, so two auto-responders cannot talk all night
-REMOVED = "(health details removed)"
 PICTURE = "(sent a picture or file)"
 
 
@@ -23,7 +22,7 @@ def missed_call(studio: Studio, call_sid: str, caller: str) -> bool:
         if not c.execute("""insert into activity (studio_id, contact_id, type, at, external_id, source, recorded_at)
                             values (%s, %s, 'missed_call', %s, %s, 'twilio', %s) on conflict do nothing returning id""",
                          (studio.id, contact and contact["id"], db.now(), call_sid, db.now())).fetchone():
-            return bool(contact)  # Twilio sent the same call twice
+            return bool(contact) and not consent.opted_out(c, contact["id"], "sms")  # Twilio sent the same call twice
         if lost_caller_id:
             gate.tell_operator(c, studio, "Check call forwarding", "A forwarded call arrived showing one of the Studio's own numbers. "
                                "Unless staff were testing, the phone company is hiding the caller, and text-back cannot work.", f"forwarding:{studio.local():%Y%m%d}")
@@ -37,7 +36,7 @@ def missed_call(studio: Studio, call_sid: str, caller: str) -> bool:
         result = gate.submit(c, studio, "first_text", f"Hi, it's {studio.cfg.name}. Sorry we missed your call. How can we help? "
                              f"Details: {config.PUBLIC_URL}/i/{studio.cfg.slug}. Reply STOP to unsubscribe.", f"missed:{contact['id']}:{today}", contact)
         if result["status"] == "duplicate":
-            open_handoff(c, studio, contact, "called again, please call back")
+            handoff.open(c, studio, contact, "called again, please call back")
         return result["status"] == "queued"
 
 
@@ -90,8 +89,8 @@ def handle_text(studio_id: int, message_id: int):
         if not m:
             return
         card = leads.active(c, m["contact_id"])
-        last_out = c.execute("select kind, body from message where contact_id = %s and direction = 'out' and channel = 'sms' and status in ('sent', 'delivered') and id < %s order by id desc limit 1",
-                             (m["contact_id"], message_id)).fetchone()
+        last_out = c.execute("select kind, body from message where contact_id = %s and direction = 'out' and channel = 'sms' and status in ('sent', 'delivered') and sent_at <= %s order by sent_at desc limit 1",
+                             (m["contact_id"], m["created_at"])).fetchone()  # what they were looking at when they wrote
     text = m["body"].strip()
     said_yes = last_out and last_out["kind"] == "ask" and re.fullmatch(r"(yes|y|yep|yeah|yes please|sure)[ .!]*", text, re.I)
     _, question, choices = leads.current(card) if card else (None, "", [])
@@ -112,23 +111,26 @@ def handle_text(studio_id: int, message_id: int):
             c.execute("update lead_card set last_activity_at = %s where id = %s", (db.now(), card["id"]))
 
         def reply(body: str) -> bool:
-            return gate.submit(c, studio, "reply", body, f"re:{message_id}", contact)["status"] == "queued"
+            sent = gate.submit(c, studio, "reply", body, f"re:{message_id}", contact, reply_to=message_id)
+            if sent["status"] == "blocked":
+                handoff.open(c, studio, contact, "our automatic reply could not be sent")
+            return sent["status"] == "queued"
 
         if consent.opted_out(c, contact["id"], "sms"):
-            return open_handoff(c, studio, contact, "texted after STOP: phone them, do not text")
+            return handoff.open(c, studio, contact, "texted after STOP: phone them, do not text")
         if result and result.stop:
             return withdraw(c, studio, contact, "asked in their own words")
         if contact["paused_until"] and contact["paused_until"] > db.now():
-            return open_handoff(c, studio, contact, "replied to you")
+            return handoff.open(c, studio, contact, "replied to you")
         if said_yes:
             consent.record(c, contact, "sms", "express_written", "marketing", "replied YES by text", wording=last_out["body"])
             return reply("Thanks! You're on the list. Reply STOP any time.")
         recent = c.execute("select count(*) n from message where contact_id = %s and kind = 'reply' and created_at > %s",
                            (contact["id"], db.now() - timedelta(hours=1))).fetchone()["n"]
         if recent >= MAX_AUTO_REPLIES:
-            return open_handoff(c, studio, contact, "unusually long chat")
+            return handoff.open(c, studio, contact, "unusually long chat")
         if not result:
-            return open_handoff(c, studio, contact, "could not be sorted", holding=True)
+            return handoff.open(c, studio, contact, "could not be sorted", holding=True)
 
         facts = [t for t in result.topics if t != "thanks"]
         safe = "other" not in facts and bool(result.topics or result.choice is not None)  # nothing recognised is not safe
@@ -137,7 +139,7 @@ def handle_text(studio_id: int, message_id: int):
             if result.health:  # the flag is kept, the words are not
                 c.execute("update lead_card set health_flag = true where id = %s", (card["id"],))
                 card["health_flag"] = True
-                remove_health(c, contact["id"])
+                c.execute("update message set body = %s where id = %s", (handoff.REMOVED, message_id))
                 parts.append(leads.HEALTH_ACK)
             elif facts:
                 parts.append(fill(studio, contact, facts, message_id, greet=not recent))
@@ -145,9 +147,9 @@ def handle_text(studio_id: int, message_id: int):
                 leads.record(c, studio, card, result.choice)
             return reply(" ".join([*parts, leads.prompt(c, studio, card)]))
         if result.health:
-            return open_handoff(c, studio, contact, "health question", holding=True)
+            return handoff.open(c, studio, contact, "health question", holding=True)
         if not safe:
-            return open_handoff(c, studio, contact, "not a Safe topic", holding=True)
+            return handoff.open(c, studio, contact, "not a Safe topic", holding=True)
         if facts and reply(fill(studio, contact, facts, message_id, greet=not recent)):
             ask_for_offers(c, studio, contact, message_id)
 
@@ -159,64 +161,18 @@ def fill(studio: Studio, contact: dict, topics: list[str], seed: int, greet: boo
 
 def ask_for_offers(c, studio: Studio, contact: dict, message_id: int):
     """Once ever, after a helpful answer, never while a question waits for staff. The gate holds it overnight."""
-    if contact["opt_in_asked_at"] or leads.active(c, contact["id"]) or consent.basis(c, contact["id"], "sms", "marketing") \
-            or c.execute("select 1 from handoff where contact_id = %s and closed_at is null", (contact["id"],)).fetchone():
+    if leads.active(c, contact["id"]) or consent.basis(c, contact["id"], "sms", "marketing") \
+            or c.execute("select 1 from message where contact_id = %s and kind = 'ask' and status <> 'blocked'", (contact["id"],)).fetchone():
         return
     body = (f"Want occasional class offers by text from {studio.cfg.name}, sent by {config.OPERATOR_NAME}? Reply YES to agree. "
             f"Reply STOP any time to withdraw. Details: {config.PUBLIC_URL}/i/{studio.cfg.slug}")
-    if gate.submit(c, studio, "ask", body, f"ask:{message_id}", contact)["status"] == "queued":
-        c.execute("update contact set opt_in_asked_at = %s where id = %s", (db.now(), contact["id"]))
-
-
-def open_handoff(c, studio: Studio, contact: dict, reason: str, holding: bool = False):
-    """Passes the conversation to a person. The alert never quotes the message, so health details stay behind the PIN."""
-    at = gate.daytime(studio, "alert")
-    new = c.execute("insert into handoff (studio_id, contact_id, reason, opened_at, alert_at) values (%s, %s, %s, %s, %s) on conflict do nothing returning id",
-                    (studio.id, contact["id"], reason, db.now(), at)).fetchone()
-    handoff = new or c.execute("select id from handoff where contact_id = %s and closed_at is null", (contact["id"],)).fetchone()
-    if new and holding:
-        when = "in the morning" if at > db.now() else "soon"
-        gate.submit(c, studio, "reply", f"Good question. Someone from {studio.cfg.name} will get back to you {when}.", f"holding:{handoff['id']}", contact)
-    if not new and reason == "health question":
-        c.execute("update handoff set reason = %s where id = %s", (reason, handoff["id"]))
-    # One alert per Hand-off per hour, so five quick texts overnight are one buzz at 9am.
-    key = f"handoff:{handoff['id']}:{at:%Y%m%d%H}"
-    if not c.execute("select 1 from message where dedupe_key like %s", (key + ":%",)).fetchone():
-        gate.alert_staff(c, studio, f"{gate.who(contact)} needs you ({reason}). {staff_link(c, studio, 'handoff', handoff['id'])}", key)
-
-
-def answer_handoff(studio: Studio, handoff_id: int, text: str | None) -> str | None:
-    """Sends the staff reply, or with no text marks it dealt with by phone. Returns what to fix, or None."""
-    with db.studio_tx(studio.id) as c:
-        h = c.execute("select * from handoff where id = %s for update", (handoff_id,)).fetchone()
-        if h["closed_at"]:
-            return "Someone already answered this."
-        contact = c.execute("select * from contact where id = %s for no key update", (h["contact_id"],)).fetchone()
-        if text is not None:
-            if not 1 <= len(text.strip()) <= 600:
-                return "Please write between 1 and 600 characters."
-            result = gate.submit(c, studio, "staff", text.strip(), f"staff:{handoff_id}", contact, health=h["reason"] == "health question")
-            if result["status"] == "blocked":
-                return f"Not sent: {result['reason']}." + ("" if "gap" in result["reason"] else " Please phone them instead.")
-        c.execute("update handoff set closed_at = %s where id = %s", (db.now(), handoff_id))
-        c.execute("update contact set paused_until = %s where id = %s", (studio.next_morning(), contact["id"]))
-        remove_health(c, contact["id"])
-
-
-def remove_health(c, contact_id: int):
-    c.execute("update message set body = %s where contact_id = %s and direction = 'in' and processed_at is not null and health is distinct from false", (REMOVED, contact_id))
+    gate.submit(c, studio, "ask", body, f"ask:{message_id}", contact)
 
 
 def sweep(c, studio: Studio):
     now = db.now()
-    for h in c.execute("select h.id hid, t.* from handoff h join contact t on t.id = h.contact_id where closed_at is null and reminded_at is null and alert_at < %s",
-                       (now - timedelta(hours=1),)).fetchall():
-        if gate.daytime(studio, "alert") <= db.now():
-            gate.alert_staff(c, studio, f"{gate.who(h)} is still waiting. {staff_link(c, studio, 'handoff', h['hid'])}", f"waiting:{h['hid']}")
-            c.execute("update handoff set reminded_at = %s where id = %s", (now, h["hid"]))
-    c.execute("update message set body = %s where created_at < %s and health is distinct from false and body <> %s", (REMOVED, now - timedelta(days=7), REMOVED))
     # A text our code could not handle still reaches a person.
     for m in c.execute("select * from message where direction = 'in' and processed_at is null and created_at < %s", (now - timedelta(minutes=10),)).fetchall():
         c.execute("update message set processed_at = %s where id = %s", (now, m["id"]))
-        open_handoff(c, studio, c.execute("select * from contact where id = %s", (m["contact_id"],)).fetchone(), "could not be sorted", holding=True)
+        handoff.open(c, studio, c.execute("select * from contact where id = %s", (m["contact_id"],)).fetchone(), "could not be sorted", holding=True)
         gate.tell_operator(c, studio, "A text could not be handled", f"Message {m['id']} went to staff after 10 minutes. Check the worker logs.", f"stuck:{m['id']}")
