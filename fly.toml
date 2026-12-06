@@ -1,0 +1,27 @@
+# fly launch --no-deploy --copy-config --name <your-app>   then: fly secrets import < .env   then: fly deploy
+app = "studio-growth"
+primary_region = "yyz"  # Toronto
+
+[deploy]
+  release_command = "python -m app.db"
+
+[processes]
+  web = "uvicorn app.web:app --host 0.0.0.0 --port 8080 --no-access-log"  # links carry tokens, so no access log
+  worker = "python -m app.jobs"
+
+[http_service]
+  processes = ["web"]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 2
+
+  [[http_service.checks]]
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>Help {{ studio.cfg.name }} help you</h1>
+<form method="post">
+{% for key, (question, choices) in questions.items() %}
+<label for="{{ key }}">{{ question }}</label>
+<select id="{{ key }}" name="{{ key }}" required><option value="">Choose one</option>{% for c in choices %}<option>{{ c }}</option>{% endfor %}</select>
+{% endfor %}
+<button>Send</button>
+</form>
+{% endblock %}

@@ -1,0 +1,37 @@
+# A second made-up Studio: other province, hours, topics and export format. Same code.
+name: Harbour Reformer
+slug: harbour-reformer
+province: BC
+timezone: America/Vancouver
+mailing_address: 200 Sample Quay, Vancouver, BC V6B 0B2
+public_phone: 604-555-0100
+booking_url: https://example.org/classes
+email_from: hi@example.org
+owner_email: owner@example.org
+alert_phones: [604-555-0101, 604-555-0102]
+alert_hours: ["08:00", "20:00"]
+call_times: ["10:00", "15:00"]
+call_days: [tue, wed, thu, sat]
+safe_topics:
+  hours:
+    about: opening hours
+    answers: ["Classes run from 6am to 7pm every day."]
+  location:
+    about: where the studio is
+    answers: ["We are at 200 Sample Quay, two minutes from the SeaBus."]
+  parking:
+    about: where to park
+    answers: ["There is free parking behind the building for two hours."]
+  what_to_bring:
+    about: what to wear or bring to class
+    answers: ["Bring grip socks and water. We have mats and towels."]
+  booking:
+    about: how to book a class
+    answers: ["Pick a class here: {booking_link}"]
+follow_ups:
+  - "Want to try a class this week? Times are here:"
+  - "Never used a reformer? Most people here started that way. See classes:"
+  - "Questions before you come in? Reply any time. Classes:"
+  - "Last note from us. The schedule is always here:"
+export_columns: {email: Client E-mail, date: Sold On}
+export_date_format: "%m/%d/%Y"

@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ title }}</h1><p>{{ text }}</p>
+{% if button %}<form method="post"><button>{{ button }}</button></form>{% endif %}
+{% endblock %}

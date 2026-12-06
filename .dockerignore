@@ -1,0 +1,7 @@
+.env
+.venv
+.pg
+.git
+exports
+tests
+__pycache__

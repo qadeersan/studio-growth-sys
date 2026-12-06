@@ -1,0 +1,37 @@
+# Made-up Studio for the demo and tests.
+name: Example Pilates
+slug: example-pilates
+province: ON
+timezone: America/Toronto
+mailing_address: 100 Example Street, Toronto, ON M5V 0A1
+public_phone: 416-555-0100
+booking_url: https://example.com/book
+email_from: hello@example.com
+owner_email: owner@example.com
+alert_phones: [416-555-0101]
+call_times: ["12:30", "17:30"]
+offerings: {missed_call: true, lead_follow_up: true, win_back: true}
+safe_topics:
+  hours:
+    about: opening hours
+    answers:
+      - We are open weekdays 7am to 8pm and weekends 9am to 2pm.
+      - Weekdays we are open 7am to 8pm, and weekends 9am to 2pm.
+  location:
+    about: where the studio is
+    answers: ["We are at 100 Example Street, Toronto."]
+  intro_offer:
+    about: the price of trying the studio for the first time
+    answers: ["Our intro offer is 3 classes for $60. Book here: {booking_link}"]
+  booking:
+    about: how to book a class
+    answers: ["You can book here: {booking_link}"]
+follow_ups:
+  - "Still thinking about trying a class? You can see times here:"
+  - "New to Pilates? Beginners are welcome. Pick a class here:"
+  - "Any questions before your first class? Just reply. To book:"
+  - "This is our last note. Whenever you are ready, book here:"
+win_back_emails:
+  - {day: 0, subject: Your reformer misses you, body: "It has been a while since your last class. We would love to see you back."}
+  - {day: 5, subject: New class times, body: "We have added morning classes since you were last here."}
+  - {day: 12, subject: One last hello, body: "This is our last note. You are welcome back any time."}

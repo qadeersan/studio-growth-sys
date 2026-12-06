@@ -1,0 +1,39 @@
+{% extends "base.html" %}{% block body %}
+{% if view == "expired" %}
+<h1>This link has expired</h1><p>We can text a new one to the studio's phones.</p>
+<form method="post"><input type="hidden" name="action" value="fresh"><button>Text a new link</button></form>
+{% elif view == "pin" %}
+<h1>{{ studio.cfg.name }} staff</h1>
+<form method="post"><input type="hidden" name="action" value="pin">
+<label for="pin">Studio PIN</label><input id="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+<button>Open</button></form><p class="note">Asked once on each phone.</p>
+{% elif view == "handoff" %}
+<h1>{{ contact.first_name or contact.phone or contact.email }}</h1>
+<p class="note">{{ handoff.reason|capitalize }}{% if contact.phone %} · <a href="tel:{{ contact.phone }}">Call {{ contact.phone }}</a>{% endif %}</p>
+{% for m in thread %}<p class="msg {{ m.direction }}">{{ m.body }}{% if m.status in ("failed", "unknown") %} (may not have arrived){% endif %}</p>{% endfor %}
+{% if not handoff.closed_at %}
+<form method="post"><label for="text">Your reply, sent as a text</label><textarea id="text" name="text" rows="4" maxlength="600"></textarea>
+<button name="action" value="reply">Send</button><button class="quiet" name="action" value="phoned">I phoned them</button></form>
+{% elif paused %}
+<p>Automatic replies to them are off until tomorrow morning.</p>
+<form method="post"><button class="quiet" name="action" value="resume">Turn automatic replies back on</button></form>
+{% endif %}
+{% elif view == "card" %}
+<h1>Lead card</h1><p>{{ summary|capitalize if not contact.first_name else summary[0]|upper + summary[1:] }}</p>
+{% if contact.phone %}<p><a href="tel:{{ contact.phone }}">Call {{ contact.phone }}</a></p>{% endif %}
+{% if contact.email %}<p><a href="mailto:{{ contact.email }}">{{ contact.email }}</a></p>{% endif %}
+{% if card.booked_at %}<p>Booked.</p>{% else %}
+<form method="post">{% if not card.called_at %}<button name="action" value="called">Called</button>{% endif %}<button class="quiet" name="action" value="booked">They booked</button></form>{% endif %}
+{% elif view == "upload" %}
+<h1>Upload your export</h1><p>A CSV of recent bookings and sales from your booking software. Uploading the same rows twice is fine.</p>
+<form method="post" enctype="multipart/form-data"><label for="file">CSV file, up to 10 MB</label><input id="file" type="file" name="file" accept=".csv,text/csv" required>
+<button name="action" value="upload">Upload</button></form>
+{% if skipped %}<h2>Rows skipped</h2><ul>{% for s in skipped %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+{% elif view == "campaign" %}
+<h1>Win-back emails</h1>
+<ul>{% for g in groups %}<li>{{ g.n }} {% if g.held_back %}held back to compare results{% else %}we may email: {{ {"purchase": "bought in the last 2 years", "relationship_ended": "membership ended in the last 2 years", "inquiry": "asked in the last 6 months"}.get(g.basis, "agreed to hear from you") }}{% endif %}</li>{% endfor %}</ul>
+{% for e in campaign.emails %}<h2>Day {{ e.day }}: {{ e.subject }}</h2><p class="msg">{{ e.body }}</p>{% endfor %}
+<details><summary>See all {{ people|length }} people</summary><ul>{% for p in people %}<li>{{ p.first_name or "" }} {{ p.email }}</li>{% endfor %}</ul></details>
+{% if campaign.approved_at %}<p>Approved.</p>{% else %}<form method="post"><button name="action" value="approve">Approve and start sending</button></form>{% endif %}
+{% endif %}
+{% endblock %}

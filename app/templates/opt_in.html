@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}
+<h1>Offers by text from {{ studio.cfg.name }}</h1>
+<form method="post">
+<label for="phone">Mobile phone</label><input id="phone" name="phone" type="tel" autocomplete="tel" required>
+<label class="tick"><input type="checkbox" name="agree" value="yes" required> <span>{{ wording }}</span></label>
+<button>Sign me up</button>
+</form>
+<p class="note"><a href="{{ config.PUBLIC_URL }}/i/{{ studio.cfg.slug }}">Who sends these messages, privacy and terms</a></p>
+{% endblock %}

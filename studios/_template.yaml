@@ -1,0 +1,53 @@
+# Copy to studios/<slug>.yaml, fill in every [gap], then: make studio slug=<slug>
+# A typo, a missing field or a leftover [gap] stops the command with a plain message.
+# No passwords or keys go in this file.
+
+name: "[Studio name, 40 characters at most]"
+slug: your-studio                 # used in links: lowercase letters, numbers, dashes
+province: ON                      # Quebec is not supported yet (French service needed)
+timezone: America/Toronto
+mailing_address: "[Street, city, province, postal code]"   # the law requires it in messages
+
+public_phone: "[416-555-0100]"    # the line people call, which forwards missed calls
+booking_url: "[https://your-booking-page]"
+email_from: "[hello@yourstudio.ca]"   # on a domain the Studio owns
+owner_email: "[you@yourstudio.ca]"    # gets reports and email replies
+alert_phones: ["[416-555-0101]"]  # up to 5 mobiles that get Hand-offs and Lead cards
+alert_hours: ["09:00", "21:00"]   # alerts outside these hours wait until morning
+
+call_times: ["12:30", "17:30"]    # when someone can phone a Lead
+call_days: [mon, tue, wed, thu, fri]
+
+offerings: {missed_call: true, lead_follow_up: true, win_back: false}
+
+# Safe topics: the ONLY facts the system may state. Add as many as you like, no code needed.
+# `about` tells Claude when the topic applies. `answers` are sent word for word, taking turns.
+# {booking_link} becomes a counted link to booking_url.
+safe_topics:
+  hours:
+    about: opening hours
+    answers: ["[We are open weekdays 7am to 8pm and weekends 9am to 2pm.]"]
+  location:
+    about: where the studio is
+    answers: ["[We are at 100 Example Street, near Example station.]"]
+  intro_offer:
+    about: the price of trying the studio for the first time
+    answers: ["[Your first 3 classes are $60.] Book here: {booking_link}"]
+  booking:
+    about: how to book a class
+    answers: ["You can book here: {booking_link}"]
+
+# Sent on days 1, 3, 5 and 7 to Leads who have not booked. A booking link is added to each.
+follow_ups:
+  - "Still thinking about trying a class? You can see times here:"
+  - "New to Pilates? Beginners are welcome. Pick a class here:"
+  - "Any questions before your first class? Just reply. To book:"
+  - "This is our last note. Whenever you are ready, book here:"
+
+# Email only. The Studio approves the list and the copy before anything is sent.
+win_back_emails: []
+#  - {day: 0, subject: "We miss you", body: "..."}
+
+# Only if the Studio's export uses unusual headers or dates like 03/04/2026:
+# export_columns: {email: "Client E-mail", date: "Sold On"}
+# export_date_format: "%m/%d/%Y"

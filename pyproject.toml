@@ -1,0 +1,28 @@
+[project]
+name = "studio-growth"
+version = "0.1.0"
+description = "Missed calls and new Leads answered within a minute, for any Pilates Studio"
+requires-python = ">=3.12"
+dependencies = [
+  "anthropic>=2.17,<3",
+  "boto3>=1.44",
+  "fastapi>=0.165",
+  "jinja2>=3.1",
+  "procrastinate>=3.12,<4",
+  "psycopg[binary,pool]>=3.3",
+  "python-multipart>=0.0.34",
+  "pyyaml>=6",
+  "twilio>=9.14,<10",
+  "tzdata",
+  "uvicorn>=0.55",
+]
+
+[dependency-groups]
+dev = ["pytest>=9", "httpx>=0.29"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
