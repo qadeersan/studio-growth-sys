@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 - **Claude never writes what people receive.** It sorts each text into the Studio's own topics. Replies are sentences the Studio approved, so it cannot invent a price.
-- **One gate sends everything.** It checks STOP, consent, unfinished drafts, duplicates and quiet hours when a message is created, then checks STOP and consent again just before sending.
+- **One gate sends everything.** It checks STOP, consent, unfinished drafts, duplicates and quiet hours, then checks again as the message leaves. If the person booked or replied while it waited, it is dropped.
 - **Consent is an append-only ledger.** What may be sent is worked out from dated proof under Canadian rules. No proof means no send.
 - **Studios are kept apart by the database**, with row-level security on every Studio-owned table.
 - **The report counts honestly.** Only first-time buyers count as new revenue, and large win-back lists keep a comparison group.
@@ -63,7 +63,8 @@ Booking software needs no integration: the Studio uploads a CSV, and `export_col
 |---|---|
 | `app/gate.py` | The only code that sends |
 | `app/consent.py` | What may be sent to whom |
-| `app/conversation.py` | Missed calls, texts, Hand-offs |
+| `app/conversation.py` | Missed calls and texts |
+| `app/handoff.py` | Conversations waiting for a person, and removing health details |
 | `app/leads.py` | Four questions, Lead card, follow-ups |
 | `app/replies.py` | The Claude call |
 | `app/winback.py` | Export import and win-back emails |

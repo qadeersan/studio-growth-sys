@@ -107,6 +107,5 @@ def digest(c, studio: Studio, key: str):
                                    (select body from message where handoff_id = h.id and kind = 'staff' and health is false limit 1) answered
                             from handoff h where opened_at > %s order by id""", (since,)).fetchall()
     quote = lambda rows: "\n\n".join(f"Q: {r['asked'] or '(not shown)'}\nA: {r['answered'] or '(not shown)'}" for r in rows) or "None"
-    # People's own words can contain brackets, which the gate would read as an unfinished draft.
     body = f"Check that every fact below is in studios/{studio.cfg.slug}.yaml.\n\nAUTOMATIC REPLIES\n{quote(replies)}\n\nHAND-OFFS (add repeated answers as a Safe topic)\n{quote(handoffs)}"
-    gate.tell_operator(c, studio, "Sunday review", body.translate(str.maketrans("[]{}", "()()")), key)
+    gate.tell_operator(c, studio, "Sunday review", body, key)

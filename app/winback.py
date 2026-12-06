@@ -95,7 +95,7 @@ def draft(studio: Studio) -> dict:
     with db.studio_tx(studio.id) as c:
         people = c.execute("""select t.id from contact t where t.email is not null
             and exists (select 1 from activity a where a.contact_id = t.id and a.type in ('purchase', 'inquiry'))
-            and not exists (select 1 from activity a where a.contact_id = t.id and a.at > %s and a.type in ('purchase', 'booking', 'visit'))
+            and not exists (select 1 from activity a where a.contact_id = t.id and a.at > %s and a.type in ('purchase', 'booking', 'visit', 'inquiry', 'missed_call'))
             and not exists (select 1 from recipient r join campaign k on k.id = r.campaign_id where r.contact_id = t.id and k.created_at > %s)""",
             (db.now() - timedelta(days=45), db.now() - timedelta(days=60))).fetchall()
         allowed = [(p["id"], b["kind"]) for p in people

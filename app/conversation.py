@@ -134,11 +134,13 @@ def handle_text(studio_id: int, message_id: int):
 
         facts = [t for t in result.topics if t != "thanks"]
         safe = "other" not in facts and bool(result.topics or result.choice is not None)  # nothing recognised is not safe
-        if card and (result.health or safe and (facts or result.choice is not None)):
+        if card and result.health:
+            c.execute("update lead_card set health_flag = true where id = %s", (card["id"],))
+            card["health_flag"] = True
+        # Before the card goes out, the flag on it is enough. After that only a Hand-off tells staff.
+        if card and (result.health and not card["sent_at"] or not result.health and safe and (facts or result.choice is not None)):
             parts = []
             if result.health:  # the flag is kept, the words are not
-                c.execute("update lead_card set health_flag = true where id = %s", (card["id"],))
-                card["health_flag"] = True
                 c.execute("update message set body = %s where id = %s", (handoff.REMOVED, message_id))
                 parts.append(leads.HEALTH_ACK)
             elif facts:

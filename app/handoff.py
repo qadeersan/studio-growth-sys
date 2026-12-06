@@ -43,14 +43,16 @@ def answer(studio: Studio, handoff_id: int, text: str | None, seen: int) -> str 
         if text is not None:
             if not 1 <= len(text.strip()) <= 600:
                 return "Please write between 1 and 600 characters."
-            private = c.execute("select 1 from message where contact_id = %s and direction = 'in' and health is distinct from false and body <> %s",
-                                (contact["id"], REMOVED)).fetchone()
+            # Once health has come up, every later staff answer may mention it.
+            private = c.execute("select 1 from message where contact_id = %s and direction = 'in' and health is distinct from false", (contact["id"],)).fetchone()
             result = gate.submit(c, studio, "staff", text.strip(), f"staff:{handoff_id}", contact, health=bool(private), handoff_id=handoff_id)
             if result["status"] == "blocked":
                 return f"Not sent: {result['reason']}." + ("" if "gap" in result["reason"] else " Please phone them instead.")
         c.execute("update handoff set closed_at = %s where id = %s", (db.now(), handoff_id))
         c.execute("update contact set paused_until = %s where id = %s", (studio.next_morning(), contact["id"]))
-        c.execute("update message set body = %s where contact_id = %s and direction = 'in' and health is distinct from false and id <= %s", (REMOVED, contact["id"], seen))
+        # A text still waiting to be sorted keeps its words: it may say "stop texting me".
+        c.execute("update message set body = %s where contact_id = %s and direction = 'in' and health is distinct from false and processed_at is not null and id <= %s",
+                  (REMOVED, contact["id"], seen))
 
 
 def resume(studio: Studio, handoff_id: int):

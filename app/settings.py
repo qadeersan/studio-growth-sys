@@ -23,7 +23,7 @@ def _phone(raw: str) -> str:
     return number
 
 
-GAP = re.compile(r"\[.*?\]|\{.*?\}|\bTODO\b")  # the gate refuses these too
+GAP = re.compile(r"\[.*?\]|\{.*?\}")  # the gate refuses these too
 
 
 def _finished(text: str) -> str:

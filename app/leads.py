@@ -13,6 +13,7 @@ QUESTIONS = {
     "call": ("When can we call you?", []),  # choices come from the Studio's call times
 }
 FOLLOW_UP_DAYS = [1, 3, 5, 7]
+FORM_DAYS = 14  # people open email late
 HEALTH_ACK = "Thanks for telling us. We will talk that through with you on the call."
 
 
@@ -37,6 +38,7 @@ def start(studio: Studio, name: str, phone: str, email: str, text_ok: bool, sour
             return None
         c.execute("insert into activity (studio_id, contact_id, type, at, source, recorded_at) values (%s, %s, 'inquiry', %s, %s, %s)",
                   (studio.id, contact["id"], db.now(), source, db.now()))
+        c.execute("update lead_card set follow_up_at = null where contact_id = %s", (contact["id"],))  # the new card takes over
         card = c.execute("insert into lead_card (studio_id, contact_id, created_at, last_activity_at, follow_up_at) values (%s, %s, %s, %s, %s) returning *",
                          (studio.id, contact["id"], db.now(), db.now(), db.now() + timedelta(days=FOLLOW_UP_DAYS[0]))).fetchone()
         hi = f"Hi {contact['first_name']}!" if contact["first_name"] else "Hi!"
@@ -61,10 +63,10 @@ def first_email(c, studio: Studio, card: dict, contact: dict) -> dict:
                        f"lead:{card['id']}:email", contact, channel="email", subject=f"Thanks for contacting {studio.cfg.name}", lead_card_id=card["id"])
 
 
-def active(c, contact_id: int) -> dict | None:
+def active(c, contact_id: int, days: int = 2) -> dict | None:
     """The card still collecting answers, if any."""
     card = c.execute("select * from lead_card where contact_id = %s and created_at > %s and called_at is null and booked_at is null order by id desc limit 1",
-                     (contact_id, db.now() - timedelta(days=2))).fetchone()
+                     (contact_id, db.now() - timedelta(days=days))).fetchone()
     return card if card and len(card["answers"]) < len(QUESTIONS) else None
 
 
@@ -129,23 +131,25 @@ def form_choices(studio: Studio, card: dict) -> dict:
 
 
 def answer_form(studio: Studio, contact_id: int, form: dict) -> bool:
-    """Saves the web page's answers. False when one is missing or its call time has passed."""
+    """Saves the web page's answers. False when one is missing, its call time has passed or the card is closed."""
+    done = False
     with db.studio_tx(studio.id) as c:
         c.execute("select 1 from contact where id = %s for no key update", (contact_id,))
-        while card := active(c, contact_id):
+        while card := active(c, contact_id, FORM_DAYS):
             key, (_, choices) = next(iter(form_choices(studio, card).items()))
             values = [value for value, _ in choices]
             if form.get(key) not in values:
                 return False
             card["slots"] = call_slots(studio)
             record(c, studio, card, values.index(form[key]))
-    return True
+            done = True
+    return done
 
 
 def mark(studio: Studio, card_id: int, done: str):
-    """`done` is called or booked."""
+    """`done` is called or booked. It settles every card this person has."""
     with db.studio_tx(studio.id) as c:
-        c.execute(f"update lead_card set {done}_at = coalesce({done}_at, %s), follow_up_at = null where id = %s", (db.now(), card_id))
+        c.execute(f"update lead_card set {done}_at = coalesce({done}_at, %s), follow_up_at = null where contact_id = (select contact_id from lead_card where id = %s)", (db.now(), card_id))
 
 
 def send_card(c, studio: Studio, card: dict):

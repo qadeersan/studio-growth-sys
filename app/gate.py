@@ -31,15 +31,16 @@ UNWANTED = {
         select 'already called or booked' why from lead_card where id = %(lead_card_id)s and (called_at is not null or booked_at is not null)
         union all select 'already booked' from activity a join lead_card k on k.id = %(lead_card_id)s
           where a.contact_id = %(contact_id)s and a.type in ('purchase', 'booking') and a.at >= k.created_at - interval '1 day'
-        union all select 'their question is still waiting for a person' from handoff where contact_id = %(contact_id)s and closed_at is null
+        union all select 'a person at the Studio has this' from handoff h join lead_card k on k.id = %(lead_card_id)s
+          where h.contact_id = %(contact_id)s and (h.closed_at is null or h.closed_at > k.created_at)
         union all select 'they replied' from message where contact_id = %(contact_id)s and direction = 'in'
           and created_at > (select min(created_at) from message where lead_card_id = %(lead_card_id)s and kind = 'follow_up')""",
     "offer": """
         select 'campaign paused' why from campaign where id = %(campaign_id)s and paused_reason is not null
         union all select 'already back' from activity a join campaign k on k.id = %(campaign_id)s
-          where a.contact_id = %(contact_id)s and a.at > k.approved_at and a.type in ('purchase', 'booking', 'missed_call', 'inquiry')
+          where a.contact_id = %(contact_id)s and a.at > k.created_at and a.type in ('purchase', 'booking', 'missed_call', 'inquiry')
         union all select 'they replied' from message m join campaign k on k.id = %(campaign_id)s
-          where m.contact_id = %(contact_id)s and m.direction = 'in' and m.created_at > k.approved_at""",
+          where m.contact_id = %(contact_id)s and m.direction = 'in' and m.created_at > k.created_at""",
 }
 PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...", " ": " "})  # one such character more than halves a text's length
 
@@ -69,7 +70,7 @@ def refusal(c, studio: Studio, m: dict) -> tuple[str | None, int | None]:
         return "opted out", None  # STOP ends the emails about the same inquiry too
     if m["kind"] in UNWANTED and (unwanted := c.execute(UNWANTED[m["kind"]], m).fetchone()):
         return unwanted["why"], None
-    if GAP.search(m["body"]):
+    if m["kind"] != "operator" and GAP.search(m["body"]):  # the Sunday review quotes whatever people wrote
         return "the draft still has a gap to fill", None
     if not studio.live and not studio.is_staff(m["address"]) and m["kind"] != "operator":
         return "Studio is not live yet", None

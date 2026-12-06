@@ -209,9 +209,9 @@ def booking(token: str):
 def questions(request: Request, token: str):
     studio, contact = person(token)
     with db.studio_tx(studio.id) as c:
-        card = leads.active(c, contact["id"])
+        card = leads.active(c, contact["id"], leads.FORM_DAYS)
     if not card:
-        return page(request, "notice", studio=studio, title="You're all set", text="We have your answers.")
+        return page(request, "notice", studio=studio, title="Nothing left to answer", text=f"To reach {studio.cfg.name}, call {studio.cfg.public_phone}.")
     return page(request, "questions", studio=studio, questions=leads.form_choices(studio, card))
 
 
