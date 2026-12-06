@@ -1,10 +1,14 @@
 # Studio Growth System
 
-When a Pilates Studio misses a call or gets a new Lead, this texts them back within a minute, answers what the Studio has approved, and passes the rest to a person. Then it counts what that earned.
+Pilates instructors can't answer the phone while they teach. This texts the caller back, answers with sentences the Studio approved, and passes everything else to a person. Then it counts the bookings and sales that followed.
 
-Adding a Studio takes one settings file and no code.
+Claude sorts each message. It never writes what people receive, so it can't invent a price.
 
-![The demo at 11:40pm: an answer sent, an offer blocked, and a staff alert held until morning](docs/demo.png)
+![The demo at 11:40pm. Six messages hang on a reformer's spring bar: three sent, two held until 9am, one offer blocked.](docs/demo.png)
+
+Every message hangs on a reformer spring. Sent springs rest, held ones stretch, and blocked ones come unhooked.
+
+**Status.** The whole system runs locally with 107 tests. It is not live with a Studio yet.
 
 ## Try it
 
