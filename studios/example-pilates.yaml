@@ -32,6 +32,6 @@ follow_ups:
   - "Any questions before your first class? Just reply. To book:"
   - "This is our last note. Whenever you are ready, book here:"
 win_back_emails:
-  - {day: 0, subject: Your reformer misses you, body: "It has been a while since your last class. We would love to see you back."}
+  - {day: 0, subject: It has been a while, body: "You have not been to a class with us for a while. You can book one below."}
   - {day: 5, subject: New class times, body: "We have added morning classes since you were last here."}
-  - {day: 12, subject: One last hello, body: "This is our last note. You are welcome back any time."}
+  - {day: 12, subject: Our last email, body: "We will not email you about this again. You can book whenever you like."}

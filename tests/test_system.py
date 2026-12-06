@@ -98,7 +98,7 @@ def test_yes_without_being_asked_is_not_consent(world):
 def test_anything_not_fully_safe_goes_to_a_person_whole(world, text):
     world.call()
     world.text(text)
-    assert world.sent("reply") == ["Good question. Someone from Example Pilates will get back to you soon."]
+    assert world.sent("reply") == ["Thanks for your message. Someone from Example Pilates will get back to you soon."]
     assert len(world.open_handoffs()) == 1 and text not in world.alerts()[0]
 
 
@@ -170,7 +170,7 @@ def test_two_auto_responders_cannot_talk_forever(world):
     world.call()
     world.text(*["What are your hours?"] * 16)
     assert len(world.sent("reply")) == conversation.MAX_AUTO_REPLIES
-    assert world.open_handoffs()[0]["reason"] == "unusually long chat"
+    assert world.open_handoffs()[0]["reason"] == "a long conversation"
 
 
 def test_picture_goes_to_a_person(world):
@@ -274,7 +274,7 @@ def test_offer_needs_written_marketing_consent(world):
     leads.start(world.studio, "Maya", world.me, "maya@example.com", True, "lead form")
     with db.studio_tx(world.studio.id) as c:
         contact = c.execute("select * from contact").fetchone()
-        assert gate.submit(c, world.studio, "offer", "Sale", "o1", contact)["reason"] == "no consent on file for this (marketing)"
+        assert gate.submit(c, world.studio, "offer", "Sale", "o1", contact)["reason"] == "they have not agreed to offers"
 
 
 def test_send_with_unknown_result_is_reported_and_never_resent(world, monkeypatch):
@@ -330,7 +330,7 @@ def test_a_bot_cannot_run_up_a_bill(world):
 def test_studio_that_is_not_live_only_messages_its_own_phones(clean):
     w = World(live=False)
     w.call()
-    assert w.blocked() == [("first_text", "Studio is not live yet")]
+    assert w.blocked() == [("first_text", "the Studio is not live yet")]
     w.call("+14165550101")
     assert len(w.sent()) == 1
 
@@ -456,7 +456,7 @@ def test_report_counts_new_buyers_but_not_existing_members(world):
     winback.import_csv(world.studio, b"phone,date,type,amount\n4165550199,2027-01-12,purchase,60\n4165550188,2027-01-14,purchase,150\n")
     text = report.text(world.studio, db.now() - timedelta(days=30), db.now())
     assert "Missed calls: 2" in text and "Bought: 1, worth $60.00" in text
-    assert "within 60 seconds (goal 95%): 2 of 2 - met" in text and "without recorded consent (goal 0): 0" in text
+    assert "within 60 seconds (goal 95%): 2 of 2, goal met" in text and "without recorded consent (goal 0): 0" in text
 
 
 def test_weekly_report_digest_and_export_reminder_each_go_once(world):
@@ -577,7 +577,7 @@ def test_staff_page_needs_the_pin_and_locks_after_five_guesses(world, http):
     http.post(url, data={"action": "reply", "text": "hacked"})
     assert world.open_handoffs()
     for _ in range(5):
-        assert "not right" in http.post(url, data={"action": "pin", "pin": "1"}).text
+        assert "PIN is wrong" in http.post(url, data={"action": "pin", "pin": "1"}).text
     assert "Too many tries" in http.post(url, data={"action": "pin", "pin": "1"}).text
     pin = cli.new_pin("example-pilates")  # also unlocks
     assert http.post(url, data={"action": "pin", "pin": pin}).status_code == 303
@@ -598,7 +598,7 @@ def test_lead_form_questions_and_unsubscribe_pages(world, http):
     token = world.sql("select token from contact")[0]["token"]
     assert "Have you done Pilates before?" in http.get(f"/q/{token}").text
     r = http.post(f"/q/{token}", data={"experience": "Regular", "goal": "Strength", "times": "Evenings", "call": "2027-01-12T17:30:00-05:00"})
-    assert "all set" in r.text
+    assert "We got your answers" in r.text
     world.work()
     assert "Regular, Strength, Evenings. Call today at 5:30pm" in world.alerts()[0]
     assert http.get(f"/b/{token}").headers["location"] == "https://example.com/book"

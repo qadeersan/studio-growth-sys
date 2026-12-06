@@ -1,14 +1,14 @@
 {% extends "base.html" %}{% block body %}
-<h1>Messages from {{ studio.cfg.name }}</h1>
-<p>Sent by {{ config.OPERATOR_NAME }} for {{ studio.cfg.name }}.</p>
-<p>{{ studio.cfg.name }}<br>{{ studio.cfg.mailing_address }}<br><a href="tel:{{ studio.cfg.public_phone }}">{{ studio.cfg.public_phone }}</a><br><a href="mailto:{{ studio.cfg.owner_email }}">{{ studio.cfg.owner_email }}</a></p>
-<p>{{ config.OPERATOR_NAME }}<br>{{ config.OPERATOR_ADDRESS }}<br><a href="mailto:{{ config.OPERATOR_EMAIL }}">{{ config.OPERATOR_EMAIL }}</a></p>
+<h1>About our messages</h1>
+<p>Sent by {{ config.OPERATOR_NAME }} for {{ studio.cfg.name }}</p>
+<div class="both"><address><b>{{ studio.cfg.name }}</b>{{ studio.cfg.mailing_address }}<br><a href="tel:{{ studio.cfg.public_phone }}">{{ studio.cfg.public_phone|phone }}</a><br><a href="mailto:{{ studio.cfg.owner_email }}">{{ studio.cfg.owner_email }}</a></address>
+<address><b>{{ config.OPERATOR_NAME }}</b>{{ config.OPERATOR_ADDRESS }}<br><a href="mailto:{{ config.OPERATOR_EMAIL }}">{{ config.OPERATOR_EMAIL }}</a></address></div>
 <h2>Why you got a text</h2>
-<p>You called and we missed it, you filled in our form, or you agreed to hear about offers. Message and data rates may apply. How often depends on your conversation.</p>
+<p>You called and we missed it, you filled in our form, or you agreed to hear about offers. Message and data rates may apply. The number of texts depends on your conversation.</p>
 <h2>How to stop</h2>
 <p>Reply STOP to any text, or use the unsubscribe link in any email. Reply HELP for help.</p>
 <h2>Privacy</h2>
-<p>We keep your name, phone, email, messages and visits to answer you and to count results for the studio. We do not sell them or share them with other studios, and we do not share text consent with anyone. Software sorts incoming texts by topic; people approve the answers it may send.</p>
-<p>If you mention an injury or pregnancy, we delete those words once the studio has answered, and within 7 days at most.</p>
-<p>Messages are processed by companies in the United States (Twilio, Anthropic) and Amazon, where authorities may be able to access them. Phone carriers and these companies may keep their own copies for a time. To see or delete your data, email the studio.</p>
+<p>We keep your name, phone, email, messages and visits to answer you and to count results for the studio. We do not sell them or share them with other studios, and we do not share text consent with anyone. Software sorts incoming texts by topic. The studio approves the answers it may send.</p>
+<p class="more">If you mention an injury or pregnancy, we delete those words once the studio has answered, and within 7 days at most.</p>
+<p class="more">Twilio and Anthropic, in the United States, and Amazon process your messages. Authorities in the countries where they work may be able to access them. Phone carriers and these companies may keep their own copies for a time. To see or delete your data, email the studio.</p>
 {% endblock %}

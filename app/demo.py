@@ -115,7 +115,8 @@ def state(slug: str, phone: str):
         row["until"] = f"{leads.clock(studio.local(row.pop('send_after')))}"
     for row in ledger:
         row["at"] = f"{leads.clock(studio.local(row.pop('occurred_at')))}"
-    return {"now": f"{studio.local():%A} {leads.clock(studio.local())}", "thread": mine, "alerts": alerts[::-1], "gate": gate_log, "ledger": ledger,
+    opens = gate.daytime(studio, "alert")
+    return {"quiet": leads.clock(opens) if opens > db.now() else None, "now": f"{studio.local():%A} {leads.clock(studio.local())}", "thread": mine, "alerts": alerts[::-1], "gate": gate_log, "ledger": ledger,
             "handoff": waiting and waiting["reason"], "card": card, "paused": bool(contact["paused_until"] and contact["paused_until"] > db.now()),
             "claude": "down" if replies.claude_down else config.SORTING_MODEL if config.ANTHROPIC_API_KEY else "keyword stand-in (no API key)",
             "topics": list(studio.cfg.safe_topics)}

@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import VoiceResponse
@@ -22,6 +23,8 @@ from .settings import Studio, e164, get_studio
 
 log = logging.getLogger(__name__)
 templates = Jinja2Templates(Path(__file__).parent / "templates")
+templates.env.filters["phone"] = lambda n: n and f"({n[2:5]}) {n[5:8]}-{n[8:]}"
+templates.env.globals["clock"] = leads.clock
 MAX_UPLOAD = 10_000_000
 
 
@@ -38,6 +41,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
 
 
 @app.middleware("http")
@@ -45,7 +49,7 @@ async def private(request: Request, call_next):
     response = await call_next(request)
     response.headers["Referrer-Policy"] = "no-referrer"  # links carry tokens
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if not request.url.path.startswith(("/l/", "/i/")):
+    if not request.url.path.startswith(("/l/", "/i/", "/static/")):
         response.headers.update({"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "X-Frame-Options": "DENY"})
     return response
 
@@ -193,7 +197,7 @@ def lead_submit(request: Request, slug: str, name: str = Form(""), phone: str = 
     error = None if website else leads.start(studio, name, phone, email, text_ok == "yes", "lead form")  # only bots see the website box
     if error:
         return page(request, "lead", 422, studio=studio, wording=leads.consent_wording(studio), error=error, name=name, phone=phone, email=email)
-    return page(request, "notice", studio=studio, title="Thanks, we have it", text="You will hear from us in a moment.")
+    return page(request, "notice", studio=studio, title="We got your message", text="We will text, email or call you.")
 
 
 @app.get("/b/{token}")
@@ -220,7 +224,7 @@ def questions_submit(request: Request, token: str, form: dict = Depends(twilio_f
     studio, contact = person(token)
     if not leads.answer_form(studio, contact["id"], form):
         return questions(request, token)  # a call time passed while the page was open
-    return page(request, "notice", studio=studio, title="You're all set", text="We will call you at the time you picked.")
+    return page(request, "notice", studio=studio, title="We got your answers", text="We will call you at the time you picked.")
 
 
 def opt_in_wording(studio: Studio) -> str:
@@ -284,7 +288,7 @@ def check_pin(studio: Studio, pin: str) -> str | None:
         lock = row["pin_fails"] + 1 >= 5
         c.execute("update studio set pin_fails = %s, pin_locked_until = %s where id = %s",
                   (0 if lock else row["pin_fails"] + 1, db.now() + timedelta(minutes=15) if lock else None, studio.id))
-        return "That PIN is not right."
+        return "That PIN is wrong. Check it and try again."
 
 
 @app.get("/s/{token}")
@@ -306,7 +310,7 @@ def staff(request: Request, token: str, error: str | None = None, done: str | No
         elif link["kind"] == "card":
             data["card"] = c.execute("select * from lead_card where id = %s", (ref,)).fetchone()
             data["contact"] = c.execute("select * from contact where id = %s", (data["card"]["contact_id"],)).fetchone()
-            data["summary"] = leads.summary(studio, data["card"], data["contact"])
+            data["call_day"] = data["card"]["call_slot"] and leads.clock_day(studio, data["card"]["call_slot"]).capitalize()
         elif link["kind"] == "campaign":
             data["campaign"] = c.execute("select * from campaign where id = %s", (ref,)).fetchone()
             data["groups"] = c.execute("select basis, held_back, count(*) n from recipient where campaign_id = %s group by 1, 2 order by 1, 2", (ref,)).fetchall()

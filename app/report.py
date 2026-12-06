@@ -50,31 +50,31 @@ def numbers(c, studio: Studio, since: datetime, until: datetime) -> dict:
 def text(studio: Studio, since: datetime, until: datetime) -> str:
     with db.studio_tx(studio.id) as c:
         n = numbers(c, studio, since, until)
-    share = lambda ok, total, target=95: f"{ok} of {total}" + ("" if not total else " - met" if ok * 100 >= total * target else " - MISSED")
+    share = lambda ok, total, target=95: f"{ok} of {total}" + ("" if not total else ", goal met" if ok * 100 >= total * target else ", goal missed")
     export = studio.local(n["last_export"]).strftime("%B %d") if n["last_export"] else "none yet, so purchases cannot be counted"
     lines = [
         f"{studio.cfg.name}: {studio.local(since):%B %d} to {studio.local(until):%B %d}", "",
-        "WHAT HAPPENED",
+        "What happened",
         f"Missed calls: {n['missed_calls']}" + (f" ({n['hidden_numbers']} with no number we could text)" if n["hidden_numbers"] else ""),
         f"New Leads from the form: {n['leads']}",
         f"People who texted back: {n['replied']}",
         f"People who opened your booking link: {n['booking_clicks']}", "",
-        f"WHAT IT LED TO (matched by phone or email within {MATCH_DAYS} days, people who had never bought before)",
+        f"New customers (people who had never bought before, matched by phone or email within {MATCH_DAYS} days)",
         f"Booked: {n['booked']}", f"Bought: {n['new_buyers']}, worth ${n['revenue']:,.2f}", f"Last export: {export}", "",
     ]
     if n["emailed"]:
-        lines += ["WIN-BACK", f"Bought within {MATCH_DAYS} days: {n['emailed_bought']} of {n['emailed']} emailed" +
+        lines += ["Win-back", f"Bought within {MATCH_DAYS} days: {n['emailed_bought']} of {n['emailed']} emailed" +
                   (f"\nWhole list: {n['chosen_bought']} of {n['chosen']}, against {n['held_back_bought']} of {n['held_back']} held back for comparison" if n["held_back"] else ""), ""]
     return "\n".join(lines + [
-        "QUALITY CHECKS",
+        "Quality checks",
         f"1. Missed calls texted within 60 seconds (goal 95%): {share(n['first_texts_ok'], n['first_texts'])}",
-        "2. First text names you, mentions the call, makes no offer: fixed wording",
+        "2. The first text names you, mentions the call and makes no offer. The wording never changes.",
         f"3. New Leads answered within 60 seconds (goal 95%): {share(n['lead_replies_ok'], n['lead_replies'])}",
         f"4. Automatic answers within 60 seconds (goal 95%): {share(n['answers_ok'], n['answers'])}",
         f"5. Hand-offs answered by you within an hour, or by 10am after a night: {share(n['handoffs_ok'], n['handoffs'], 100)}",
-        "6. Facts outside your approved sentences: reviewed by us every Sunday",
+        "6. We check every Sunday that automatic replies use only your approved sentences.",
         f"7. Messages sent without recorded consent (goal 0): {n['no_basis']}",
-        "8. Your time, 30 minutes a week at most: reply and tell us if it is more",
+        "8. This should take you 30 minutes a week at most. Reply to this email if it takes more.",
     ])
 
 
@@ -107,5 +107,5 @@ def digest(c, studio: Studio, key: str):
                                    (select body from message where handoff_id = h.id and kind = 'staff' and health is false limit 1) answered
                             from handoff h where opened_at > %s order by id""", (since,)).fetchall()
     quote = lambda rows: "\n\n".join(f"Q: {r['asked'] or '(not shown)'}\nA: {r['answered'] or '(not shown)'}" for r in rows) or "None"
-    body = f"Check that every fact below is in studios/{studio.cfg.slug}.yaml.\n\nAUTOMATIC REPLIES\n{quote(replies)}\n\nHAND-OFFS (add repeated answers as a Safe topic)\n{quote(handoffs)}"
+    body = f"Check that every fact below is in studios/{studio.cfg.slug}.yaml.\n\nAutomatic replies\n\n{quote(replies)}\n\nHand-offs (add repeated answers as a Safe topic)\n\n{quote(handoffs)}"
     gate.tell_operator(c, studio, "Sunday review", body, key)

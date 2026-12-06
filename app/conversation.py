@@ -51,7 +51,7 @@ def incoming_text(studio: Studio, sid: str, sender: str, body: str, opt_out_type
             if word in STOP:
                 gate.tell_operator(c, studio, "A staff phone texted STOP", f"{number} no longer gets alerts. Ask them to text START.", f"staff-stop:{sid}")
             else:
-                gate.alert_staff(c, studio, "replies to this number are not read. Open the link in the alert to answer.", f"staff-text:{studio.local():%Y%m%d}")
+                gate.alert_staff(c, studio, "we do not read replies to this number. Open the link in the alert to answer.", f"staff-text:{studio.local():%Y%m%d}")
             return
         contact = find_contact(c, studio, number)
         out = consent.opted_out(c, contact["id"], "sms")
@@ -78,7 +78,7 @@ def incoming_text(studio: Studio, sid: str, sender: str, body: str, opt_out_type
 
 def withdraw(c, studio: Studio, contact: dict, wording: str):
     consent.record(c, contact, "sms", "withdrawal", "all", "their text", wording=wording[:40])
-    c.execute("update message set status = 'blocked', reason = 'opted out' where contact_id = %s and channel = 'sms' and status = 'queued'", (contact["id"],))
+    c.execute("update message set status = 'blocked', reason = 'they opted out' where contact_id = %s and channel = 'sms' and status = 'queued'", (contact["id"],))
 
 
 def handle_text(studio_id: int, message_id: int):
@@ -124,13 +124,13 @@ def handle_text(studio_id: int, message_id: int):
             return handoff.open(c, studio, contact, "replied to you")
         if said_yes:
             consent.record(c, contact, "sms", "express_written", "marketing", "replied YES by text", wording=last_out["body"])
-            return reply("Thanks! You're on the list. Reply STOP any time.")
+            return reply("Thanks. We will text you class offers now and then. Reply STOP any time.")
         recent = c.execute("select count(*) n from message where contact_id = %s and kind = 'reply' and created_at > %s",
                            (contact["id"], db.now() - timedelta(hours=1))).fetchone()["n"]
         if recent >= MAX_AUTO_REPLIES:
-            return handoff.open(c, studio, contact, "unusually long chat")
+            return handoff.open(c, studio, contact, "a long conversation")
         if not result:
-            return handoff.open(c, studio, contact, "could not be sorted", holding=True)
+            return handoff.open(c, studio, contact, "we could not sort this message", holding=True)
 
         facts = [t for t in result.topics if t != "thanks"]
         safe = "other" not in facts and bool(result.topics or result.choice is not None)  # nothing recognised is not safe
@@ -151,7 +151,7 @@ def handle_text(studio_id: int, message_id: int):
         if result.health:
             return handoff.open(c, studio, contact, "health question", holding=True)
         if not safe:
-            return handoff.open(c, studio, contact, "not a Safe topic", holding=True)
+            return handoff.open(c, studio, contact, "a question only you can answer", holding=True)
         if facts and reply(fill(studio, contact, facts, message_id, greet=not recent)):
             ask_for_offers(c, studio, contact, message_id)
 
@@ -176,5 +176,5 @@ def sweep(c, studio: Studio):
     # A text our code could not handle still reaches a person.
     for m in c.execute("select * from message where direction = 'in' and processed_at is null and created_at < %s", (now - timedelta(minutes=10),)).fetchall():
         c.execute("update message set processed_at = %s where id = %s", (now, m["id"]))
-        handoff.open(c, studio, c.execute("select * from contact where id = %s", (m["contact_id"],)).fetchone(), "could not be sorted", holding=True)
+        handoff.open(c, studio, c.execute("select * from contact where id = %s", (m["contact_id"],)).fetchone(), "we could not sort this message", holding=True)
         gate.tell_operator(c, studio, "A text could not be handled", f"Message {m['id']} went to staff after 10 minutes. Check the worker logs.", f"stuck:{m['id']}")

@@ -1,39 +1,53 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}
+{% macro call(contact, label="Call") %}<a class="button" href="tel:{{ contact.phone }}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>{{ label }}</a>{% endmacro %}
+{% block body %}
 {% if view == "expired" %}
 <h1>This link has expired</h1><p>We can text a new one to the studio's phones.</p>
-<form method="post"><input type="hidden" name="action" value="fresh"><button>Text a new link</button></form>
+<form method="post"><input type="hidden" name="action" value="fresh"><button class="wide">Text a new link</button></form>
+
 {% elif view == "pin" %}
-<h1>{{ studio.cfg.name }} staff</h1>
+<h1>Enter your Studio PIN</h1><p>This phone stays signed in for 90 days.</p>
 <form method="post"><input type="hidden" name="action" value="pin">
-<label for="pin">Studio PIN</label><input id="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" required autofocus>
-<button>Open</button></form><p class="note">Asked once on each phone.</p>
+<label class="field"><span>6-digit PIN</span><input class="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label>
+<button>Open</button></form>
+
 {% elif view == "handoff" %}
-<h1>{{ contact.first_name or contact.phone or contact.email }}</h1>
-<p class="note">{{ handoff.reason|capitalize }}{% if contact.phone %} · <a href="tel:{{ contact.phone }}">Call {{ contact.phone }}</a>{% endif %}</p>
-{% for m in thread %}<p class="msg {{ m.direction }}">{{ m.body }}{% if m.status in ("failed", "unknown") %} (may not have arrived){% endif %}</p>{% endfor %}
+<div class="person"><div><h1>{{ contact.first_name or contact.phone|phone or contact.email }}</h1><p>{{ handoff.reason[0]|upper }}{{ handoff.reason[1:] }}</p></div>{% if contact.phone %}{{ call(contact) }}{% endif %}</div>
+<ol class="thread">{% for m in thread %}<li><p class="bubble {{ 'mine' if m.direction == 'out' }} {{ 'auto' if m.direction == 'out' and m.kind != 'staff' }}">{{ m.body }}</p><small class="{{ m.direction }}">{% if m.direction == "out" %}{{ "Studio" if m.kind == "staff" else "Automatic" }}, {% endif %}{{ clock(studio.local(m.created_at)) }}{% if m.status in ("failed", "unknown") %}, may not have arrived{% endif %}</small></li>{% endfor %}</ol>
 {% if not handoff.closed_at %}
-<form method="post"><input type="hidden" name="seen" value="{{ seen }}"><label for="text">Your reply, sent as a text</label><textarea id="text" name="text" rows="4" maxlength="600">{{ draft }}</textarea>
-<button name="action" value="reply">Send</button><button class="quiet" name="action" value="phoned">I phoned them</button></form>
+<form class="composer" method="post"><input type="hidden" name="seen" value="{{ seen }}">
+<textarea name="text" rows="3" maxlength="600" aria-label="Your reply, sent as a text" placeholder="Reply by text">{{ draft }}</textarea>
+<div class="pair"><button name="action" value="reply">Send text</button><button class="quiet" name="action" value="phoned">I phoned them</button></div></form>
+<script>scrollTo(0, document.body.scrollHeight)</script>
 {% elif paused %}
 <p>Automatic replies to them are off until tomorrow morning.</p>
-<form method="post"><button class="quiet" name="action" value="resume">Turn automatic replies back on</button></form>
+<form method="post"><button class="quiet wide" name="action" value="resume">Turn automatic replies back on</button></form>
 {% endif %}
+
 {% elif view == "card" %}
-<h1>Lead card</h1><p>{{ summary|capitalize if not contact.first_name else summary[0]|upper + summary[1:] }}</p>
-{% if contact.phone %}<p><a href="tel:{{ contact.phone }}">Call {{ contact.phone }}</a></p>{% endif %}
-{% if contact.email %}<p><a href="mailto:{{ contact.email }}">{{ contact.email }}</a></p>{% endif %}
-{% if card.booked_at %}<p>Booked.</p>{% else %}
-<form method="post">{% if not card.called_at %}<button name="action" value="called">Called</button>{% endif %}<button class="quiet" name="action" value="booked">They booked</button></form>{% endif %}
+<h1>{{ contact.first_name or "New lead" }}</h1>
+<div class="when"><p>{{ "Call them" if card.call_slot else "No call time picked" }}</p><p class="big">{{ call_day if card.call_slot else "Call soon" }}</p>
+{% if contact.phone %}<div class="stack">{{ call(contact, contact.phone|phone) }}</div>{% elif contact.email %}<div class="stack"><a class="button" href="mailto:{{ contact.email }}">Email them</a></div>{% endif %}</div>
+<dl class="rows">
+{% for key, name in (("experience", "Pilates before"), ("goal", "Wants"), ("times", "Best times")) if key in card.answers %}<div><dt>{{ name }}</dt><dd>{{ card.answers[key] }}</dd></div>{% endfor %}
+{% if card.health_flag %}<div><dt>Ask about</dt><dd>An injury or pregnancy</dd></div>{% endif %}
+{% if contact.email %}<div><dt>Email</dt><dd><a href="mailto:{{ contact.email }}">{{ contact.email }}</a></dd></div>{% endif %}
+</dl>
+{% if card.booked_at %}<p class="note">Marked as booked</p>{% else %}
+<form class="{{ 'stack' if card.called_at else 'pair' }}" method="post">{% if not card.called_at %}<button class="quiet" name="action" value="called">I called them</button>{% endif %}<button class="quiet" name="action" value="booked">They booked</button></form>{% endif %}
+
 {% elif view == "upload" %}
-<h1>Upload your export</h1><p>A CSV of recent bookings and sales from your booking software. Uploading the same rows twice is fine.</p>
-<form method="post" enctype="multipart/form-data"><label for="file">CSV file, up to 10 MB</label><input id="file" type="file" name="file" accept=".csv,text/csv" required>
-<button name="action" value="upload">Upload</button></form>
-{% if skipped %}<h2>Rows skipped</h2><ul>{% for s in skipped %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+<h1>Upload your latest export</h1><p>We match bookings and sales to the people we texted. Uploading the same rows twice is fine.</p>
+<form method="post" enctype="multipart/form-data"><label class="field"><span>CSV file, up to 10 MB</span><input type="file" name="file" accept=".csv,text/csv" required></label>
+<button class="wide" name="action" value="upload">Upload</button></form>
+{% if skipped %}<h2>Rows we skipped</h2><ul class="skipped">{% for s in skipped %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+
 {% elif view == "campaign" %}
-<h1>Win-back emails</h1>
-<ul>{% for g in groups %}<li>{{ g.n }} {% if g.held_back %}held back to compare results{% else %}we may email: {{ {"purchase": "bought in the last 2 years", "relationship_ended": "membership ended in the last 2 years", "inquiry": "asked in the last 6 months"}.get(g.basis, "agreed to hear from you") }}{% endif %}</li>{% endfor %}</ul>
-{% for e in campaign.emails %}<h2>Day {{ e.day }}: {{ e.subject }}</h2><p class="msg">{{ e.body }}</p>{% endfor %}
-<details><summary>See all {{ people|length }} people</summary><ul>{% for p in people %}<li>{{ p.first_name or "" }} {{ p.email }}</li>{% endfor %}</ul></details>
-{% if campaign.approved_at %}<p>Approved.</p>{% else %}<form method="post"><button name="action" value="approve">Approve and start sending</button></form>{% endif %}
+<h1>Invite {{ people|length }} people back by email</h1><p>Nothing is sent until you approve. Emails stop if someone replies, books or unsubscribes.</p>
+<dl class="rows" style="margin-top:24px">{% for g in groups %}<div><dt>{{ "Not emailed, so you can compare results" if g.held_back else {"purchase": "Bought in the last 2 years", "relationship_ended": "Ended a membership in the last 2 years", "inquiry": "Contacted you in the last 6 months"}.get(g.basis, "Agreed to hear from you") }}</dt><dd>{{ g.n }}</dd></div>{% endfor %}</dl>
+<h2>What they get</h2>
+<ol class="days" style="margin-top:8px">{% for e in campaign.emails %}<li><span>Day {{ e.day }}</span><b>{{ e.subject }}</b><p>{{ e.body }}</p></li>{% endfor %}</ol>
+<details><summary>See all {{ people|length }} people</summary><ul>{% for p in people %}<li>{{ p.first_name or "No name" }}<span>{{ p.email }}</span></li>{% endfor %}</ul></details>
+{% if campaign.approved_at %}<p class="note">Approved</p>{% else %}<form class="composer" method="post"><button class="wide" name="action" value="approve">Approve and email {{ people|length }} people</button></form>{% endif %}
 {% endif %}
 {% endblock %}

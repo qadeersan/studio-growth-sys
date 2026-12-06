@@ -100,7 +100,7 @@ Then:
      Privacy and terms: {config.PUBLIC_URL}/i/{studio.cfg.slug}
   2. On the Studio's phone line, forward busy and unanswered calls to {studio.phone_number}
   3. Put this on the Studio's website:
-     <iframe src="{config.PUBLIC_URL}/l/{studio.cfg.slug}" title="Contact {studio.cfg.name}" style="width:100%;height:620px;border:0"></iframe>
+     <iframe src="{config.PUBLIC_URL}/l/{studio.cfg.slug}" title="Contact {studio.cfg.name}" style="width:100%;height:800px;border:0"></iframe>
   4. Run: python -m app.studio doctor {studio.cfg.slug}""")
 
 

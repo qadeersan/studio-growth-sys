@@ -1,0 +1,44 @@
+/* Plaster, ink and steel. Colour only ever means a decision: the green, yellow and red of reformer springs. */
+@font-face { font-family: "Instrument Sans"; src: url(instrument-sans.woff2) format("woff2"); font-weight: 400 600; font-display: swap; }
+
+:root {
+  --bg: #f5f4f2; --card: #fff; --raised: #eeece9; --text: #1e1c1a; --second: #57534e; --muted: #706b65; --line: rgb(30 28 26 / .1); --edge: rgb(30 28 26 / .46);
+  --sent: #2c7352; --held: #8a5f00; --blocked: #b23a30; --focus: #2b62b8;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151514; --card: #1b1b1a; --raised: #262524; --text: #ecebe8; --second: #aaa7a2; --muted: #918e88; --line: rgb(236 235 232 / .1); --edge: rgb(236 235 232 / .4);
+    --sent: #6cc398; --held: #e2b44c; --blocked: #ee8378; --focus: #7fa8ea;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/24px "Instrument Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+h1 { font-size: 28px; line-height: 32px; font-weight: 500; letter-spacing: -.01em; text-wrap: balance; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--edge); }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button, .button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px; border: 0; border-radius: 10px;
+  background: var(--text); color: var(--bg); font-weight: 500; text-decoration: none; cursor: pointer; transition: opacity 140ms var(--ease), background-color 140ms var(--ease), transform 140ms var(--ease);
+}
+button:hover, .button:hover { opacity: .88; }
+button:active, .button:active { transform: scale(.98); }
+button.quiet { background: var(--raised); color: var(--text); }
+button:disabled { opacity: .45; cursor: default; transform: none; }
+input:not([type=checkbox], [type=radio], [type=hidden]), textarea, select { width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); line-height: 22px; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.bubble { width: fit-content; max-width: 84%; padding: 8px 12px; border-radius: 16px 16px 16px 4px; background: var(--raised); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bubble.mine { margin-left: auto; border-radius: 16px 16px 4px 16px; background: var(--text); color: var(--bg); }
+
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

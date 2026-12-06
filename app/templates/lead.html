@@ -1,13 +1,13 @@
 {% extends "base.html" %}{% block body %}
-<h1>Ask {{ studio.cfg.name }}</h1>
-<p>We reply within a minute, day or night.</p>
+<h1>Ask us about classes</h1>
+<p>Leave a phone number, an email or both. We reply by email, or by text if you tick the box, within a minute.</p>
 <form method="post">
-<label for="name">First name</label><input id="name" name="name" autocomplete="given-name" required maxlength="40" value="{{ name or '' }}">
-<label for="phone">Mobile phone</label><input id="phone" name="phone" type="tel" autocomplete="tel" value="{{ phone or '' }}">
-<label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" value="{{ email or '' }}">
-<label class="tick"><input type="checkbox" name="text_ok" value="yes"> <span>{{ wording }}</span></label>
+<label class="field"><span>First name</span><input name="name" autocomplete="given-name" required maxlength="40" value="{{ name or '' }}"></label>
+<label class="field"><span>Mobile phone</span><input name="phone" type="tel" autocomplete="tel" value="{{ phone or '' }}"></label>
+<label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" value="{{ email or '' }}"></label>
+<label class="tick"><input type="checkbox" name="text_ok" value="yes"><span>{{ wording }}</span></label>
 <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
-<button>Send</button>
+<button class="wide">Send</button>
 </form>
 <p class="note"><a href="{{ config.PUBLIC_URL }}/i/{{ studio.cfg.slug }}" target="_blank" rel="noopener">Who sends these messages, privacy and terms</a></p>
 {% endblock %}

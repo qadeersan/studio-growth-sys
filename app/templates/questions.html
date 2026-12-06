@@ -1,10 +1,12 @@
 {% extends "base.html" %}{% block body %}
-<h1>Help {{ studio.cfg.name }} help you</h1>
+<h1>A few questions before we call</h1>
+<p>Tap one answer for each</p>
 <form method="post">
 {% for key, (question, choices) in questions.items() %}
-<label for="{{ key }}">{{ question }}</label>
-<select id="{{ key }}" name="{{ key }}" required><option value="">Choose one</option>{% for value, label in choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+<fieldset><legend>{{ question }}</legend><div class="choice">
+{% for value, label in choices %}<label><input type="radio" name="{{ key }}" value="{{ value }}" required><span>{{ label[0]|upper }}{{ label[1:] }}</span></label>
+{% endfor %}</div></fieldset>
 {% endfor %}
-<button>Send</button>
+<button class="wide">Send answers</button>
 </form>
 {% endblock %}

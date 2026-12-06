@@ -96,7 +96,7 @@ def clock(at: datetime) -> str:
 def prompt(c, studio: Studio, card: dict) -> str:
     """The next question, with numbered choices."""
     if len(card["answers"]) == len(QUESTIONS):
-        return f"You're all set. {studio.cfg.name} will call you {clock_day(studio, card['call_slot'])}."
+        return f"Thanks. {studio.cfg.name} will call you {clock_day(studio, card['call_slot'])}."
     if current(card)[0] == "call":
         card["slots"] = call_slots(studio)
         c.execute("update lead_card set slots = %s where id = %s", (json.dumps(card["slots"]), card["id"]))
@@ -159,7 +159,7 @@ def send_card(c, studio: Studio, card: dict):
 
 
 def summary(studio: Studio, card: dict, contact: dict) -> str:
-    facts = [f"new Lead {gate.who(contact)}", *(card["answers"][k] for k in QUESTIONS if k in card["answers"] and k != "call")]
+    facts = [f"new lead {gate.who(contact)}", *(card["answers"][k] for k in QUESTIONS if k in card["answers"] and k != "call")]
     if card["health_flag"]:
         facts.append("ask about an injury or pregnancy")  # the flag is all we keep
     return ", ".join(facts) + (f". Call {clock_day(studio, card['call_slot'])}." if card["call_slot"] else ". No call time picked: please call soon.")

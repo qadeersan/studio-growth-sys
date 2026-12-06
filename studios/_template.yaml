@@ -46,7 +46,7 @@ follow_ups:
 
 # Email only. The Studio approves the list and the copy before anything is sent.
 win_back_emails: []
-#  - {day: 0, subject: "We miss you", body: "..."}
+#  - {day: 0, subject: "It has been a while", body: "..."}
 
 # Only if the Studio's export uses unusual headers or dates like 03/04/2026:
 # export_columns: {email: "Client E-mail", date: "Sold On"}

@@ -24,6 +24,8 @@ KINDS = {
     "report": (None, False),          # to the owner, by email
     "operator": (None, False),        # to us, by email
 }
+NO_CONSENT = {"reply": "they have not contacted us recently", "ask": "they have not texted us recently",
+              "follow_up": "they have not agreed to follow-ups", "marketing": "they have not agreed to offers"}
 # kind -> a query that returns the reason it is no longer wanted, if there is one
 UNWANTED = {
     "ask": "select 'their question is still waiting for a person' why from handoff where contact_id = %(contact_id)s and closed_at is null",
@@ -62,18 +64,18 @@ def refusal(c, studio: Studio, m: dict) -> tuple[str | None, int | None]:
     event = None
     if need:
         if consent.opted_out(c, m["contact_id"], m["channel"]):
-            return "opted out", None
+            return "they opted out", None
         event = consent.basis(c, m["contact_id"], m["channel"], need)
         if not event:
-            return f"no consent on file for this ({need})", None
+            return NO_CONSENT[need], None
     if m["kind"] == "follow_up" and consent.opted_out(c, m["contact_id"], "sms") == "withdrawal":
-        return "opted out", None  # STOP ends the emails about the same inquiry too
+        return "they opted out", None  # STOP ends the emails about the same inquiry too
     if m["kind"] in UNWANTED and (unwanted := c.execute(UNWANTED[m["kind"]], m).fetchone()):
         return unwanted["why"], None
     if m["kind"] != "operator" and GAP.search(m["body"]):  # the Sunday review quotes whatever people wrote
         return "the draft still has a gap to fill", None
     if not studio.live and not studio.is_staff(m["address"]) and m["kind"] != "operator":
-        return "Studio is not live yet", None
+        return "the Studio is not live yet", None
     return None, event and event["id"]
 
 

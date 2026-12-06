@@ -287,9 +287,9 @@ def test_call_time_picked_before_midnight_keeps_its_day(world, browser):
     world.at("2027-01-12 23:50")
     leads.start(world.studio, "Maya", world.me, "maya@example.com", False, "lead form")
     browser.open(f"/q/{world.sql('select token from contact')[0]['token']}")
-    value = re.search(r'<option(?: value="([^"]*)")?>(tomorrow 12:30pm)</option>', browser.html)
+    value = re.search(r'value="([^"]*)"[^>]*><span>Tomorrow 12:30pm', browser.html)
     world.at("2027-01-13 00:05")
-    browser.submit(experience="Regular", goal="Strength", times="Evenings", call=value[1] or value[2])
+    browser.submit(experience="Regular", goal="Strength", times="Evenings", call=value[1])
     assert f"{world.studio.local(world.sql('select call_slot from lead_card')[0]['call_slot']):%d %H:%M}" == "13 12:30"
 
 

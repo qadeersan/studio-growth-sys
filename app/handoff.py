@@ -16,7 +16,7 @@ def open(c, studio: Studio, contact: dict, reason: str, holding: bool = False):
     handoff = new or c.execute("select id from handoff where contact_id = %s and closed_at is null", (contact["id"],)).fetchone()
     if new and holding:
         when = "in the morning" if at > db.now() else "soon"
-        gate.submit(c, studio, "reply", f"Good question. Someone from {studio.cfg.name} will get back to you {when}.", f"holding:{handoff['id']}", contact)
+        gate.submit(c, studio, "reply", f"Thanks for your message. Someone from {studio.cfg.name} will get back to you {when}.", f"holding:{handoff['id']}", contact)
     # One alert per Hand-off per hour, so five quick texts overnight are one buzz at 9am.
     key = f"handoff:{handoff['id']}:{at:%Y%m%d%H}"
     if not c.execute("select 1 from message where dedupe_key like %s", (key + ":%",)).fetchone():
@@ -39,7 +39,7 @@ def answer(studio: Studio, handoff_id: int, text: str | None, seen: int) -> str 
         if not c.execute("select 1 from handoff where id = %s and closed_at is null for update", (handoff_id,)).fetchone():
             return "Someone already answered this."
         if c.execute("select 1 from message where contact_id = %s and direction = 'in' and id > %s", (contact["id"], seen)).fetchone():
-            return "They wrote again while this page was open. Check the new message, then send."
+            return "They sent another message while you were typing. Read it, then send."
         if text is not None:
             if not 1 <= len(text.strip()) <= 600:
                 return "Please write between 1 and 600 characters."

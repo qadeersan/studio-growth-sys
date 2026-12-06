@@ -3,30 +3,75 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ title or studio.cfg.name }}</title>
+<link rel="preload" href="/static/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/base.css">
 <style>
-:root{--bg:#f3f7f6;--fg:#15232a;--muted:#55676d;--line:#b8c8c7;--card:#fff;--accent:#0e6b66;--on:#fff;--bad:#a3323a;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#10191c;--fg:#e4eeed;--muted:#9bb0b3;--line:#3a4d51;--card:#172226;--accent:#5cc4bb;--on:#10191c;--bad:#f08a90}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}
-main{max-width:520px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:26px;line-height:1.2;margin:0 0 12px}
-label{display:block;font-weight:600;margin:16px 0 4px}
-label.tick{display:flex;gap:10px;font-weight:400;font-size:15px}
-input:not([type=checkbox]),select,textarea{width:100%;font:inherit;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit}
-input[type=checkbox]{width:22px;height:22px;flex:none}
-button{font:inherit;font-weight:600;margin:16px 8px 0 0;padding:12px 20px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--on);cursor:pointer}
-button.quiet{background:transparent;color:var(--accent)}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-a{color:var(--accent)}
-.note{color:var(--muted);font-size:15px}
-.error{color:var(--bad);font-weight:600}
-.done{border-left:4px solid var(--accent);padding-left:12px}
-.msg{width:fit-content;max-width:85%;margin:0 0 8px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow-wrap:anywhere;white-space:pre-wrap}
-.msg.out{margin-left:auto;border-color:var(--accent)}
-.hp{position:absolute;left:-9999px}
+main { max-width: 480px; margin: 0 auto; padding: 24px 20px 48px; }
+.studio { margin-bottom: 32px; font-weight: 500; }
+h1 + p { margin-top: 8px; color: var(--second); }
+h2 { margin-top: 32px; }
+h2 + p { margin-top: 4px; color: var(--second); }
+form { margin-top: 24px; }
+.field { display: block; margin-bottom: 20px; }
+.field > span { display: block; margin-bottom: 8px; font-weight: 500; }
+.tick { display: grid; grid-template-columns: 24px 1fr; gap: 12px; margin: 4px 0 24px; font-size: 14px; line-height: 20px; color: var(--second); cursor: pointer; }
+.tick input { width: 24px; height: 24px; margin: 0; accent-color: var(--text); }
+.wide { width: 100%; }
+.stack { display: grid; gap: 8px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.note { margin-top: 16px; font-size: 14px; line-height: 20px; color: var(--muted); }
+.alert { margin-bottom: 24px; padding: 12px 16px; border-radius: 10px; background: var(--raised); box-shadow: inset 3px 0 var(--sent); }
+.alert.bad { box-shadow: inset 3px 0 var(--blocked); }
+.hp { position: absolute; left: -9999px; }
+
+fieldset { min-width: 0; margin: 0 0 28px; padding: 0; border: 0; }
+legend { margin-bottom: 8px; padding: 0; font-weight: 500; }
+.choice { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 8px; }
+.choice label { position: relative; cursor: pointer; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: flex; align-items: center; min-height: 48px; padding: 8px 14px; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); transition: background-color 140ms var(--ease); }
+.choice input:checked + span { border-color: var(--text); background: var(--text); color: var(--bg); }
+.choice input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.pin { max-width: 240px; font-size: 24px !important; letter-spacing: .24em; font-variant-numeric: tabular-nums; }
+
+.person { position: sticky; top: 0; margin: 0 -20px; padding: 12px 20px; background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.person p { margin-top: 4px; color: var(--second); }
+.person .button { flex: none; min-height: 44px; padding: 0 16px; }
+.thread { display: grid; gap: 4px; margin: 12px 0 24px; }
+.thread li + li { margin-top: 8px; }
+.thread small { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.thread .mine + small { text-align: right; }
+.thread .auto { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--second); }
+.composer { position: sticky; bottom: 0; margin: 0 -20px; padding: 16px 20px; border-top: 1px solid var(--line); background: var(--bg); }
+.composer textarea { display: block; margin-bottom: 8px; resize: vertical; }
+
+.when { margin: 24px 0; padding: 20px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.when > p:first-child { font-size: 14px; line-height: 20px; color: var(--second); }
+.when .big { margin: 4px 0 16px; font-size: 28px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rows > div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.rows dt { color: var(--second); }
+.rows dd { text-align: right; overflow-wrap: anywhere; }
+.days li { display: grid; grid-template-columns: 64px 1fr; gap: 4px 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.days li > span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.days b { font-weight: 500; }
+.days p { grid-column: 2; color: var(--second); white-space: pre-wrap; }
+details { margin: 8px 0 24px; border-block: 1px solid var(--line); }
+summary { padding: 12px 0; cursor: pointer; }
+details li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+details li span { color: var(--second); }
+.skipped { margin-top: 8px; font-size: 14px; line-height: 20px; color: var(--second); }
+.skipped li { padding: 8px 0; border-top: 1px solid var(--line); }
+input[type=file] { padding: 8px !important; }
+input[type=file]::file-selector-button { min-height: 32px; margin-right: 12px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
+.more { margin-top: 12px; color: var(--second); }
+address { font-style: normal; color: var(--second); }
+address b { display: block; font-weight: 500; color: var(--text); }
+.both { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; margin-top: 32px; }
 </style>
 <main>
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-{% if done %}<p class="done" role="status">{{ done }}</p>{% endif %}
+<p class="studio">{{ studio.cfg.name }}</p>
+{% if error %}<p class="alert bad" role="alert">{{ error }}</p>{% endif %}
+{% if done %}<p class="alert" role="status">{{ done }}</p>{% endif %}
 {% block body %}{% endblock %}
 </main>
