@@ -5,7 +5,9 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, jobs, leads, providers, replies, report, studio as cli, web, winback
+from conftest import ids
+
+from app import consent, conversation, db, handoff, jobs, leads, providers, replies, report, studio as cli, web, winback
 
 
 class Browser:
@@ -42,6 +44,24 @@ def past_members(world, count):
     winback.import_csv(world.studio, ("email,date,type,amount\n" + rows).encode())
     winback.draft(world.studio)
     winback.approve(world.studio, 1)
+
+
+def answer(world, text):
+    """Staff answer the open Hand-off having read everything saved so far."""
+    [h] = world.open_handoffs()
+    with db.studio_tx(world.studio.id) as c:
+        seen = handoff.view(c, h["id"])["seen"]
+    assert handoff.answer(world.studio, h["id"], text, seen) is None
+
+
+def new_lead(world, email=""):
+    leads.start(world.studio, "Maya", world.me, email, True, "lead form")
+    world.work()
+
+
+def days(world, count):
+    for _ in range(count):
+        world.later(days=1)
 
 
 # ---- Messages that wait ----
@@ -145,7 +165,123 @@ def test_staff_answer_about_an_injury_stays_out_of_the_sunday_review(world, brow
     assert "Hi, Jo here" in review["body"] and "bad back" not in review["body"]
 
 
+def test_stop_in_their_own_words_survives_staff_closing_first(world):
+    world.call()
+    world.text("Can I speak to the owner?")
+    conversation.incoming_text(world.studio, f"SM{next(ids)}", world.me, "please stop texting me")  # the worker is behind
+    answer(world, None)
+    world.work()
+    with db.studio_tx(world.studio.id) as c:
+        assert consent.opted_out(c, 1, "sms") == "withdrawal"
+
+
+def test_later_staff_answers_to_a_health_conversation_stay_private(world):
+    world.call()
+    world.text("I hurt my back. Can I still join?")
+    answer(world, "Yes, come early.")
+    world.text("Great. What should I avoid?")
+    answer(world, "With your herniated disc, skip the roll-ups.")
+    world.at("2027-01-17 10:00")
+    world.tick()
+    assert "herniated" not in world.sql("select body from message where subject like '%Sunday review'")[0]["body"]
+    world.later(days=3)
+    assert not world.sql("select 1 from message where body like '%herniated%'")
+
+
+def test_unanswered_health_text_is_removed_after_a_week(world):
+    world.call()
+    world.text("I hurt my back. Can I still join?")
+    world.later(days=6)
+    assert world.sql("select 1 from message where body like '%my back%'")
+    world.later(days=2)
+    assert not world.sql("select 1 from message where body like '%my back%'")
+
+
+def test_health_question_after_the_card_went_out_reaches_staff(world):
+    new_lead(world)
+    world.later(minutes=11)
+    world.text("I'm 30 weeks pregnant, is it safe for me?")
+    assert "health question" in world.alerts()[-1]
+    assert world.sql("select 1 from message where body like '%30 weeks%'")
+
+
+def test_staff_can_turn_automatic_replies_back_on(world, browser):
+    world.call()
+    world.text("Can I speak to the owner?")
+    browser.staff(link(world.alerts()[0])).submit(action="reply", text="Hi, Jo here")
+    browser.submit(action="resume")
+    world.text("What are your hours?")
+    assert "7am to 8pm" in world.sent("reply")[-1]
+
+
+def test_sunday_review_is_sent_once_whatever_people_write(world):
+    world.call()
+    world.text("ME DUELE TODO {x} [y] HOURS?")
+    world.at("2027-01-17 10:00")
+    for _ in range(3):
+        world.later(minutes=1)
+    assert world.sql("select status from message where subject like '%Sunday review'") == [{"status": "sent"}]
+
+
+def test_repeated_call_report_after_stop_promises_nothing(world):
+    world.call()
+    world.text("STOP")
+    assert not world.call(sid="CA-again") and not world.call(sid="CA-again")
+
+
 # ---- Leads ----
+
+def test_second_inquiry_replaces_the_first_follow_ups(world):
+    new_lead(world)
+    world.later(days=1, hours=1)
+    new_lead(world)
+    days(world, 10)
+    assert len(world.sent("follow_up")) == 5  # one from the first inquiry, four from the second
+
+
+def test_booked_on_the_new_card_settles_the_old_one(world):
+    new_lead(world)
+    world.later(days=1, hours=1)
+    new_lead(world)
+    leads.mark(world.studio, 2, "booked")
+    days(world, 10)
+    assert len(world.sent("follow_up")) == 1
+
+
+def test_follow_ups_stop_once_a_person_is_involved(world):
+    new_lead(world)
+    world.text("Can I speak to the owner?")
+    days(world, 1)
+    assert not world.sent("follow_up")
+
+
+def test_follow_ups_stop_after_staff_dealt_with_them(world):
+    new_lead(world)
+    world.text("Can I speak to the owner?")
+    answer(world, None)
+    days(world, 9)
+    assert not world.sent("follow_up")
+
+
+def test_follow_ups_stop_when_the_export_shows_a_booking(world):
+    new_lead(world)
+    winback.import_csv(world.studio, b"phone,date,type\n4165550199,2027-01-13,booking\n")
+    days(world, 9)
+    assert not world.sent("follow_up")
+
+
+def test_question_page_never_claims_answers_it_does_not_have(world, browser):
+    leads.start(world.studio, "Maya", "", "maya@example.com", False, "lead form")
+    world.work()
+    world.later(days=3)
+    browser.open(f"/q/{world.sql('select token from contact')[0]['token']}")
+    call = re.search(r'value="(2027[^"]*)"', browser.html)[1]
+    form = dict(experience="Regular", goal="Strength", times="Evenings", call=call)
+    assert "at the time you picked" in browser.submit(**form)
+    assert world.sql("select call_slot from lead_card")[0]["call_slot"]
+    world.sql("update lead_card set answers = '{}', created_at = created_at - interval '20 days' returning id")
+    assert "at the time you picked" not in browser.submit(**form)
+
 
 def test_call_time_picked_before_midnight_keeps_its_day(world, browser):
     world.at("2027-01-12 23:50")
@@ -181,7 +317,44 @@ def test_stop_ends_email_follow_ups_too(world):
     assert not world.sent("follow_up")
 
 
+# ---- Win-back ----
+
+def test_new_lead_is_not_a_past_member(world):
+    new_lead(world, "maya@example.com")
+    assert winback.draft(world.studio)["allowed"] == 0
+
+
+def test_member_who_returned_before_approval_is_left_alone(world):
+    winback.import_csv(world.studio, b"email,date,type,amount\na@example.com,2026-06-01,purchase,50\n")
+    winback.draft(world.studio)
+    world.later(days=5)
+    winback.import_csv(world.studio, b"email,date,type,amount\na@example.com,2027-01-15,purchase,150\n")
+    winback.approve(world.studio, 1)
+    days(world, 14)
+    assert not world.sent("offer")
+
+
+def test_win_back_stops_when_they_text(world):
+    winback.import_csv(world.studio, b"email,phone,date,type,amount\na@example.com,4165550199,2026-06-01,purchase,50\n")
+    winback.draft(world.studio)
+    winback.approve(world.studio, 1)
+    world.tick()
+    world.text("Thanks!")
+    days(world, 14)
+    assert len(world.sent("offer")) == 1
+
+
 # ---- Proof of revenue ----
+
+def test_export_reminder_waits_two_weeks_after_an_upload(world):
+    world.call()
+    world.later(days=10)
+    winback.import_csv(world.studio, b"email,date,type,amount\na@example.com,2027-01-20,purchase,50\n")
+    world.later(days=10)
+    assert not any("upload your latest" in a for a in world.alerts())
+    world.later(days=5)
+    assert any("upload your latest" in a for a in world.alerts())
+
 
 def test_buying_before_we_emailed_is_not_a_win_back(world):
     past_members(world, 2)
